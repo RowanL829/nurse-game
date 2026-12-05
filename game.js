@@ -3,7 +3,7 @@ import { GLTFLoader } from './vendor/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from './vendor/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from './vendor/addons/utils/BufferGeometryUtils.js';
 import { toonFrom, addOutline, outlineGroup, toonifyChar, setFace, faceTex, STYLE, healSeams } from './toon.js?v=620';   // v5 卡通渲染；v6 主角换成自带贴图的 nurse_hy.glb
-import { L, getLang, setLang } from './i18n.js?v=670';                                                                        // v6.5 中 / 英双语字典
+import { L, getLang, setLang } from './i18n.js?v=671';                                                                        // v6.5 中 / 英双语字典
 
 /* ============ 基础 ============ */
 const $ = id => document.getElementById(id);
@@ -64,7 +64,7 @@ const langHooks = [];
 function applyLang() {
   for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = L(el.dataset.i18n);
   for (const b of document.querySelectorAll('#lang b')) b.classList.toggle('on', b.dataset.l === getLang());
-  document.title = getLang() === 'en' ? 'Gentle Nurse · Hospital v6.7' : '温柔小护士 · 医院版 v6.7';
+  document.title = getLang() === 'en' ? 'Gentle Nurse · Hospital v6.7.1' : '温柔小护士 · 医院版 v6.7.1';
   for (const f of langHooks) f();
 }
 setLang(getLang()); applyLang();
@@ -360,44 +360,40 @@ const SIGN_TEX = loadTex('signs.jpg', true, 'gen'), BOARD_TEX = loadTex('board.j
 SIGN_TEX.anisotropy = BOARD_TEX.anisotropy = 8;
 const SIGN_CELL = { nosmoke: [18, 78, 590, 298], station: [610, 78, 1183, 298], ward: [14, 335, 590, 532], exit: [610, 333, 1185, 533], treat: [14, 572, 590, 748], doctor: [610, 572, 1183, 748] };
 const SIGN_MAT = [new THREE.MeshBasicMaterial({ map: SIGN_TEX, toneMapped: false, color: 0xd6d6d6 }), new THREE.MeshBasicMaterial({ map: SIGN_TEX, toneMapped: false })];
-// v6.6 英文版标识：在原图上把中文那一块按行取底色抹掉（保留禁烟圈、逃生小人、金属拉丝），再写英文。坐标按 1200×800 量
-const SIGN_EN_PATCH = [
-  { r: [218, 96, 360, 186], sx: 216, t: 'NO SMOKING', fg: '#d0161a', size: 92 },
-  { r: [640, 96, 528, 186], sx: 634, t: 'NURSE STATION ↑', fg: '#fff', size: 86 },
-  { r: [30, 352, 548, 164], sx: 24, t: 'WARDS 1–12 →', fg: '#fff', size: 92 },
-  { r: [632, 372, 306, 128], sx: 630, t: 'EXIT', fg: '#fff', size: 100 },
-  { r: [40, 590, 530, 145], sx: 32, t: 'TREATMENT', fg: '#111', size: 92 },
-  { r: [636, 590, 530, 145], sx: 628, t: 'DOCTORS’ OFFICE', fg: '#111', size: 86 }];
-const BOARD_EN_PATCH = [
-  { r: [455, 66, 450, 76], sx: 446, t: 'HEALTH EDUCATION', fg: '#fff', size: 58 },
-  { r: [110, 210, 250, 52], sx: 104, t: '7-Step Handwashing', fg: '#127a76', size: 36 },
-  { r: [470, 210, 240, 52], sx: 464, t: 'Fall Prevention', fg: '#127a76', size: 36 },
-  { r: [860, 210, 230, 52], sx: 852, t: 'Blood Pressure', fg: '#127a76', size: 36 }];
-function patchTex(src, patches) {
-  const img = src.image; if (!img || !(img.naturalWidth || img.width)) return null;
-  const c = document.createElement('canvas'), w = c.width = img.naturalWidth || img.width, h = c.height = img.naturalHeight || img.height, x = c.getContext('2d', { willReadFrequently: true }), kx = w / 1200, ky = h / 800;
-  x.drawImage(img, 0, 0, w, h);
-  for (const p of patches) {
-    const [px, py, pw, ph] = [p.r[0] * kx, p.r[1] * ky, p.r[2] * kx, p.r[3] * ky].map(Math.round);
-    const col = x.getImageData(Math.round(p.sx * kx), py, 1, ph).data;
-    for (let i = 0; i < ph; i++) { x.fillStyle = `rgb(${col[i * 4]},${col[i * 4 + 1]},${col[i * 4 + 2]})`; x.fillRect(px, py + i, pw, 1); }
-    let size = p.size * ky; const font = () => `900 ${size}px "Helvetica Neue",Arial,sans-serif`; x.font = font();
-    while (size > 10 && x.measureText(p.t).width > pw * 0.94) { size -= 2; x.font = font(); }
-    x.fillStyle = p.fg; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(p.t, px + pw / 2, py + ph / 2 + size * 0.04);
-  }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.wrapS = src.wrapS; t.wrapT = src.wrapT; return t;
+// v6.7.1: Draw complete English surfaces, never leave baked-in Chinese captions.
+function englishSigns() {
+  return canvasTex(1200, 800, (x) => {
+    x.fillStyle = '#f6f6f3'; x.fillRect(0, 0, 1200, 800);
+    const labels = { nosmoke: 'NO SMOKING', station: 'NURSE STATION ↑', ward: 'WARDS 1–12 →', exit: 'EXIT →', treat: 'TREATMENT', doctor: 'DOCTORS’ OFFICE' };
+    for (const [key, [x1,y1,x2,y2]] of Object.entries(SIGN_CELL)) {
+      const w=x2-x1,h=y2-y1;
+      x.fillStyle = key==='exit' ? '#087a35' : ['station','ward'].includes(key) ? '#292e34' : '#eef0f1';
+      x.fillRect(x1,y1,w,h); x.strokeStyle='#8e969a'; x.lineWidth=5; x.strokeRect(x1+3,y1+3,w-6,h-6);
+      let sz=70; x.font=`bold ${sz}px Arial`;
+      while(x.measureText(labels[key]).width>w-36) { sz-=2; x.font=`bold ${sz}px Arial`; }
+      x.fillStyle=key==='nosmoke'?'#c51b20':['treat','doctor'].includes(key)?'#17212b':'#fff';
+      x.textAlign='center';x.textBaseline='middle';x.fillText(labels[key],(x1+x2)/2,(y1+y2)/2);
+    }
+  });
+}
+function englishBoard() {
+  return canvasTex(1200,800,(x)=>{
+    x.fillStyle='#e5eeed';x.fillRect(0,0,1200,800);x.strokeStyle='#849a9b';x.lineWidth=18;x.strokeRect(12,12,1176,776);
+    x.fillStyle='#087d80';x.fillRect(30,30,1140,120);x.fillStyle='#fff';x.font='bold 57px Arial';x.textAlign='center';x.fillText('HEALTH EDUCATION',600,109);
+    const cols=[['HAND HYGIENE',['Wash with soap and running water.','Rub all surfaces for 40–60 seconds.','','1  Palms together','2  Backs of hands','3  Between fingers','4  Backs of fingers','5  Thumbs','6  Fingertips','7  Wrists','','Rinse well and dry your hands.']],['PREVENT FALLS',['Wear well-fitting, non-slip shoes.','Keep floors dry and paths clear.','','Use handrails when walking.','Stand up slowly from a bed or chair.','Ask for help if you feel dizzy.','','Use the nurse call button','whenever you need assistance.']],['BLOOD PRESSURE',['Check your blood pressure regularly.','Follow your care team’s advice.','','Choose a balanced, low-salt diet.','Keep a regular sleep schedule.','Take medicines as prescribed.','','Ask your doctor or nurse','if you have any concerns.']]];
+    cols.forEach(([title,lines],i)=>{const left=40+i*375;x.fillStyle='#fff';x.fillRect(left,170,365,585);x.fillStyle='#087d80';x.font='bold 29px Arial';x.textAlign='center';x.fillText(title,left+182,222);x.textAlign='left';x.font='21px Arial';x.fillStyle='#233f46';lines.forEach((t,j)=>x.fillText(t,left+16,278+j*33));});
+  });
 }
 const boardMats = []; let SIGN_EN = null, BOARD_EN = null;
 function sceneLang() {
   const en = getLang() === 'en';
-  if (en && !SIGN_EN) SIGN_EN = patchTex(SIGN_TEX, SIGN_EN_PATCH);
-  if (en && !BOARD_EN) BOARD_EN = patchTex(BOARD_TEX, BOARD_EN_PATCH);
-  for (const m of SIGN_MAT) m.map = en && SIGN_EN ? SIGN_EN : SIGN_TEX;
-  for (const m of boardMats) m.map = en && BOARD_EN ? BOARD_EN : BOARD_TEX;
-  return !en || (SIGN_EN && BOARD_EN);
+  if (en && !SIGN_EN) SIGN_EN = englishSigns();
+  if (en && !BOARD_EN) BOARD_EN = englishBoard();
+  for (const m of SIGN_MAT) { m.map = en ? SIGN_EN : SIGN_TEX; m.needsUpdate = true; }
+  for (const m of boardMats) { m.map = en ? BOARD_EN : BOARD_TEX; m.needsUpdate = true; }
 }
 langHooks.push(sceneLang);
-{ const iv = setInterval(() => { if (SIGN_TEX.image && BOARD_TEX.image && boardMats.length && sceneLang()) clearInterval(iv); }, 200); }   // 等公告栏建好再换
+// Apply after scene construction too: initial language selection precedes material creation.
 function sign(cell, w, x, y, z, ry, lit = false) {
   const [x1, y1, x2, y2] = SIGN_CELL[cell], h = w * (y2 - y1) / (x2 - x1), g = new THREE.PlaneGeometry(w, h), uv = g.attributes.uv;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, lerp(x1, x2, uv.getX(i)) / 1200, 1 - lerp(y2, y1, uv.getY(i)) / 800);
@@ -724,6 +720,8 @@ function buildWorld() {
   { const g = new THREE.PlaneGeometry(4.2, 3.2); g.rotateX(-Math.PI / 2); g.translate(16.4, 0.007, 8.1); addGeo(M.glow, g); }
   bx(M.white, 0.22, 0.28, 0.95, 12.62, 2.38, 6.2); bx(M.rail, 0.02, 0.05, 0.85, 12.735, 2.28, 6.2);        // 空调挂机
   bx(M.cream, 0.42, 0.44, 0.42, 13.0, 0.22, 4.2); bx(M.cream, 0.42, 0.45, 0.05, 12.8, 0.66, 4.2, Math.PI / 2); solid(12.78, 3.98, 13.22, 4.42);   // 陪护椅
+
+  sceneLang();
 
   /* —— 合批 —— */
   for (const [mat, geos] of batches) {
