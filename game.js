@@ -2,8 +2,8 @@ import * as THREE from './vendor/three.module.js';
 import { GLTFLoader } from './vendor/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from './vendor/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from './vendor/addons/utils/BufferGeometryUtils.js';
-import { toonFrom, addOutline, outlineGroup, toonifyChar, setFace, faceTex, STYLE, healSeams } from './toon.js?v=690';   // v5 卡通渲染；v6 主角换成自带贴图的 nurse_hy.glb
-import { L, getLang, setLang } from './i18n.js?v=690';                                                                        // v6.5 中 / 英双语字典
+import { toonFrom, addOutline, outlineGroup, toonifyChar, setFace, faceTex, STYLE, healSeams } from './toon.js?v=700';   // v5 卡通渲染；v6 主角换成自带贴图的 nurse_hy.glb
+import { L, getLang, setLang } from './i18n.js?v=700';                                                                        // v6.5 中 / 英双语字典
 
 /* ============ 基础 ============ */
 const $ = id => document.getElementById(id);
@@ -26,8 +26,8 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.NoToneMapping;                                        // v5：卡通渲染不压色，粉彩色才干净
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xfaf1e2);
-scene.fog = new THREE.Fog(0xfaf1e2, 10, 36);                                        // v5：轻雾，远处泛奶油色
+scene.background = new THREE.Color(0xe9f0f2);
+scene.fog = new THREE.Fog(0xe9f0f2, 11, 38);                                        // v7：冷白轻雾（原奶油色），远处泛浅蓝灰，空气更通透
 const camera = new THREE.PerspectiveCamera(58, 1, 0.12, 80);
 
 function resize() {
@@ -64,16 +64,17 @@ const langHooks = [];
 function applyLang() {
   for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = L(el.dataset.i18n);
   for (const b of document.querySelectorAll('#lang b')) b.classList.toggle('on', b.dataset.l === getLang());
-  document.title = getLang() === 'en' ? 'Gentle Nurse · Hospital v6.9' : '温柔小护士 · 医院版 v6.9';
+  document.title = getLang() === 'en' ? 'Gentle Nurse · Hospital v7.0' : '温柔小护士 · 医院版 v7.0';
   for (const f of langHooks) f();
 }
 setLang(getLang()); applyLang();
 $('lang').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); setLang(getLang() === 'zh' ? 'en' : 'zh'); applyLang(); });
 
 /* ============ 灯光（v5 卡通）：暖色主光 + 偏蓝紫的环境光（暗部发冷） ============ */
-const hemi = new THREE.HemisphereLight(0xfff6ea, 0xe9d6d2, 1.7);        // v6：暗部从蓝紫改成暖粉，和小护士的粉色制服一个调
+const HEMI_SKY = 0xf2f7fb;
+const hemi = new THREE.HemisphereLight(HEMI_SKY, 0xd9e3e4, 1.68);        // v7：冷色医院 —— 天光冷白、地面反光浅青灰（原暖粉）
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xffe9cc, 1.42);
+const sun = new THREE.DirectionalLight(0xfff6ec, 1.46);                // v7：主光收成近中性略暖，人物肤色不被冷环境光染灰
 sun.castShadow = true;
 sun.shadow.mapSize.set(MOBILE ? 1024 : 2048, MOBILE ? 1024 : 2048);   // v6.0.1：触屏设备阴影贴图 1024                                                // v4.3：护士身上的阴影要细，统一 2048
 Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 1, far: 20 });
@@ -276,24 +277,23 @@ langHooks.push(() => { for (const t of bilTex) t._redraw(); });
 /* ============ 场景搭建：合批几何体 ============ */
 // v5：全部卡通材质（3 阶渐变），粉彩配色；不再用写实照片贴图
 const std = (color, _rough = 0.7, _metal = 0, extra = {}) => toonFrom({ color, ...extra });
+const coolTex = (f, rep = 1) => { const t = loadTex(f, true, 'gen_toon'); if (rep !== 1) t.repeat.set(rep, rep); return t; };
+const WALL_TEX = coolTex('wall_cool.jpg'), WOOD_TEX = coolTex('wood_cool.jpg');
 const M = {
-  // v6 色板：奶油白墙 / 薄荷绿扶手带 / 暖木 / 粉 —— 取自 ref/toon_nurse_concept.png 和新主角的贴图
-  plaster: std(0xfff5e6), floor: std(0xffffff, 0, 0, { map: loadTex('floor.jpg', true, 'gen_toon') }),     // 手绘风地砖，一张图 4×4 块
-  wood: std(0xe2bd92), white: std(0xfdf9f1), cream: std(0xf6e8d0), rail: std(0xfbf5ea),
-  teal: std(0x8fdcc0), skirt: std(0xdcc4b4), dado: std(0xe6f5ec),
-  metal: std(0xdcdde0), dark: std(0x7a625a), black: std(0x4c3c3a),
-  seat: std(0x9fd6cc), sheet: std(0xfdfaf5), blanket: std(0xf7c9d4), curtain: std(0xa8e4d2),
-  doorLeaf: std(0xf3dcbb), glass: std(0xa9d8e4), red: std(0xf07a6c), green: std(0x8fd198),
-  pot: std(0xe2cdb4), paper: std(0xfffdf8), blueBox: std(0x9ccbe8), folder: std(0xf2a4b8),
-  panel: new THREE.MeshBasicMaterial({ color: 0xfffdf2, toneMapped: false, fog: false }),
-  ceiling: new THREE.MeshBasicMaterial({ color: 0xffffff }),
-  glow: new THREE.MeshBasicMaterial({ color: 0xfff6dc, transparent: true, opacity: 0.26, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
+  // v7 色板（冷色医院，塞尔达式柔和卡通）：冷白灰泥墙 / 薄荷墙裙 / 青绿扶手带 / 雾蓝门 / 浅白蜡木 / 冷灰蓝地砖；粉色只留在护士和少量点缀
+  // 原 v6 暖色板见 _work/night_backup/game.js
+  plaster: std(0xf5f9fa, 0, 0, { map: WALL_TEX }), floor: std(0xe4edf0, 0, 0, { map: coolTex('floor_cool.jpg') }),     // 手绘冷灰蓝方砖，一张图 4×4 块
+  wood: std(0xf2e6d4, 0, 0, { map: WOOD_TEX }), white: std(0xf7fafa), cream: std(0xe7eeee), rail: std(0xf6f9f9),
+  teal: std(0x6cc4b4), skirt: std(0x9db3ba), dado: std(0xd3ebe3, 0, 0, { map: WALL_TEX }),
+  metal: std(0xd5dde1), dark: std(0x5d6870), black: std(0x3b4248),
+  seat: std(0x7fbfd0), sheet: std(0xfafcfd), blanket: std(0xb8d6ea), curtain: std(0x9fd8cf),
+  doorLeaf: std(0xffffff, 0, 0, { map: coolTex('door_cool.jpg') }), glass: std(0xb4dcea), red: std(0xee6f63), green: std(0x8fcf9e),
+  pot: std(0xd9d2c4), paper: std(0xfdfefe), blueBox: std(0x93c2e2), folder: std(0xf2a4b8),
+  panel: new THREE.MeshBasicMaterial({ color: 0xf6fbff, toneMapped: false, fog: false }),
+  ceiling: new THREE.MeshBasicMaterial({ color: 0xf6f9fa }),
+  glow: new THREE.MeshBasicMaterial({ color: 0xe8f4ff, transparent: true, opacity: 0.24, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
 };
-M.ceiling.map = canvasTex(128, 128, (x, w, h) => {                 // 吊顶：奶油色方格板，手绘细线
-  x.fillStyle = '#fbf5ea'; x.fillRect(0, 0, w, h);
-  x.strokeStyle = '#e4d8c6'; x.lineWidth = 4; x.strokeRect(0, 0, w, h);
-});
-M.ceiling.map.wrapS = M.ceiling.map.wrapT = THREE.RepeatWrapping;
+M.ceiling.map = coolTex('ceiling_cool.jpg');                         // v7：手绘矿棉板（斑点 + 倒角亮边），原来是纯色方格
 M.curtain.side = THREE.DoubleSide;
 
 M.glow.map = canvasTex(64, 64, (x, w, h) => {
@@ -302,7 +302,7 @@ M.glow.map = canvasTex(64, 64, (x, w, h) => {
   x.fillStyle = g; x.fillRect(0, 0, w, h);
 });
 
-const batches = new Map(), COL = [], camBlock = [];
+const batches = new Map(), COL = [], WALL_COL = [], camBlock = [];
 let FR = null;                                   // 当前局部坐标系（家具组）
 function addGeo(mat, geo) {
   if (!geo.index) geo.setIndex([...Array(geo.attributes.position.count).keys()]);   // 拉伸体无索引，合批前补上
@@ -316,7 +316,7 @@ function uvBox(geo, w, h, d, s) {
 }
 function bx(mat, w, h, d, x, y, z, ry = 0) {
   const g = new THREE.BoxGeometry(w, h, d);
-  if (mat === M.plaster) uvBox(g, w, h, d, 2.4); else if (mat === M.wood) uvBox(g, w, h, d, 1.2); else if (mat === M.curtain) uvBox(g, w, h, d, 1);
+  if (mat === M.plaster || mat === M.dado) uvBox(g, w, h, d, 3.2); else if (mat === M.wood) uvBox(g, w, h, d, 1.2); else if (mat === M.curtain) uvBox(g, w, h, d, 1);
   if (ry) g.rotateY(ry);
   g.translate(x, y, z); addGeo(mat, g);
 }
@@ -433,6 +433,7 @@ function buildWorld() {
     if (L <= 0.01) return;
     if (ax === 'x') { bx(M.plaster, L, hh, WT, mid, hh / 2, c); solid(a, c - WT / 2, b, c + WT / 2); }
     else { bx(M.plaster, WT, hh, L, c, hh / 2, mid); solid(c - WT / 2, a, c + WT / 2, b); }
+    WALL_COL.push(COL[COL.length - 1]);
     for (const s of sides) {
       const o = s * (WT / 2);
       const strip = (mat, hh, y, dep) => ax === 'x' ? bx(mat, L, hh, dep, mid, y, c + o + s * dep / 2) : bx(mat, dep, hh, L, c + o + s * dep / 2, y, mid);
@@ -571,9 +572,15 @@ function buildWorld() {
   onArc(-4, 2.98, () => { bx(M.folder, 0.31, 0.02, 0.23, 0, 1.11, -0.03, 0.2); bx(M.paper, 0.21, 0.004, 0.29, 0.02, 1.124, -0.03, 0.2); bx(M.metal, 0.1, 0.012, 0.02, 0.02, 1.13, 0.1, 0.2); });
   onArc(-30, 3.0, () => { for (let k = 0; k < 4; k++) bx(k % 2 ? M.folder : M.blueBox, 0.045, 0.3, 0.23, -0.1 + k * 0.055, 1.25, 0); bx(M.metal, 0.26, 0.02, 0.25, -0.02, 1.105, 0); });
   onArc(31, 3.0, () => { bx(M.blueBox, 0.26, 0.12, 0.18, 0, 1.16, 0); bx(M.paper, 0.2, 0.06, 0.12, 0, 1.2, 0); });
-  const screenTex = canvasTex(256, 160, (x, w, hh) => {
-    x.fillStyle = '#0d2b45'; x.fillRect(0, 0, w, hh); x.fillStyle = '#1c5c8c'; x.fillRect(0, 0, w, 22);
-    for (let r = 0; r < 6; r++) for (let c = 0; c < 4; c++) { x.fillStyle = (r * 4 + c) % 5 === 2 ? '#e0574f' : '#3f8fbf'; x.fillRect(8 + c * 62, 30 + r * 21, 54, 15); }
+  const screenTex = canvasTex(512, 320, (x, w, hh) => {             // v7：护士站显示器 —— 原来是一格格色块，改成像样的护理看板（标题栏、床位列表、状态灯、生命体征曲线）
+    const g = x.createLinearGradient(0, 0, 0, hh); g.addColorStop(0, '#16364f'); g.addColorStop(1, '#0d2436'); x.fillStyle = g; x.fillRect(0, 0, w, hh);
+    x.fillStyle = '#2a7fb8'; x.fillRect(0, 0, w, 34); x.fillStyle = 'rgba(255,255,255,0.85)'; x.fillRect(14, 12, 120, 10); x.fillRect(w - 90, 12, 70, 10);
+    for (let r = 0; r < 7; r++) { const y = 46 + r * 34; x.fillStyle = r % 2 ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.10)'; x.fillRect(10, y, 300, 28);
+      x.fillStyle = ['#58d68d', '#58d68d', '#f5b041', '#58d68d', '#ec7063', '#58d68d', '#5dade2'][r]; x.beginPath(); x.arc(26, y + 14, 7, 0, 7); x.fill();
+      x.fillStyle = 'rgba(220,235,245,0.9)'; x.fillRect(42, y + 9, 46 + (r * 23 % 40), 9); x.fillStyle = 'rgba(160,190,210,0.7)'; x.fillRect(150, y + 9, 70 + (r * 37 % 60), 9); }
+    x.strokeStyle = 'rgba(255,255,255,0.15)'; x.lineWidth = 2; x.strokeRect(324, 46, 176, 110); x.strokeRect(324, 166, 176, 120);
+    x.strokeStyle = '#58d68d'; x.lineWidth = 3; x.beginPath(); for (let i = 0; i <= 160; i += 4) { const t = i / 160, y = 101 + (i % 40 < 6 ? -26 : i % 40 < 10 ? 18 : 0) * (i % 40 < 10 ? 1 : 0); i ? x.lineTo(332 + i, y) : x.moveTo(332, y); } x.stroke();
+    x.strokeStyle = '#5dade2'; x.beginPath(); for (let i = 0; i <= 160; i += 4) { const y = 236 + Math.sin(i / 14) * 18; i ? x.lineTo(332 + i, y) : x.moveTo(332, y); } x.stroke();
   });
   for (const deg of [-14, 14]) onArc(deg, 2.55, () => {
     bx(M.black, 0.5, 0.31, 0.03, 0, 1.03, 0); bx(M.black, 0.06, 0.12, 0.04, 0, 0.84, 0.02); bx(M.black, 0.2, 0.015, 0.14, 0, 0.785, 0.02);
@@ -590,6 +597,15 @@ function buildWorld() {
   bx(M.white, 0.9, 0.9, 0.4, -9.75, 0.45, 5.28); solid(-10.2, 5.05, -9.3, 5.5); bx(M.metal, 0.3, 0.3, 0.3, -9.75, 1.05, 5.28);   // v6.5：小柜子从入口挪到里面，不挡路
   bx(M.dark, 1.3, 0.72, 0.06, -8, 1.75, 5.46);
   plane(textTex('呼叫系统', { w: 256, h: 64, bg: '#23262b', fg: '#9fd0ff', size: 34, en: 'NURSE CALL' }), 0.6, 0.15, -8, 2.0, 5.425, Math.PI);
+  { const callTex = canvasTex(520, 288, (x, w, hh) => {             // v7：呼叫面板面板 —— 原来是纯黑底板，改成带圆角边框、灯座和床号的面板（床号只用数字，不涉及文案）
+      const g = x.createLinearGradient(0, 0, 0, hh); g.addColorStop(0, '#3a4550'); g.addColorStop(1, '#262e36'); x.fillStyle = g; x.fillRect(0, 0, w, hh);
+      x.strokeStyle = '#8fa3b0'; x.lineWidth = 6; x.beginPath(); x.roundRect(6, 6, w - 12, hh - 12, 18); x.stroke();
+      x.font = 'bold 20px Arial'; x.textAlign = 'center'; x.textBaseline = 'middle';
+      for (let i = 0; i < 12; i++) { const xw = -8.5 + (i % 6) * 0.2, yw = 1.78 - (i >= 6 ? 0.2 : 0), u = (-(xw + 8) + 0.65) / 1.3, v = (2.11 - yw) / 0.72;
+        x.fillStyle = '#1b2228'; x.beginPath(); x.roundRect(u * w - 30, v * hh - 30, 60, 60, 10); x.fill(); x.strokeStyle = 'rgba(160,185,200,0.6)'; x.lineWidth = 2; x.stroke();
+        x.fillStyle = '#cfe3ef'; x.fillText(String(i + 1), u * w, v * hh + 42); }
+    });
+    plane(callTex, 1.3, 0.72, -8, 1.75, 5.4285, Math.PI); }
   for (let i = 0; i < 12; i++) {
     const on = i === 2 || i === 5 || i === 9;
     const l = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.03), new THREE.MeshBasicMaterial({ color: on ? 0xff2a2a : 0x2f5a3a, toneMapped: false }));
@@ -708,10 +724,20 @@ function buildWorld() {
   bx(M.metal, 0.03, 0.03, 2.2, 16.9, 2.3, 8.3); curtain(16.9, 9.42, 16.9, 8.62, 7);
   ivPole(17.15, 9.05); ivPole(17.2, 4.5);
   // 窗（外面亮天光）
-  const sky = canvasTex(256, 128, (x, w, hh) => {
-    const g = x.createLinearGradient(0, 0, 0, hh); g.addColorStop(0, '#bfe0ff'); g.addColorStop(0.7, '#eaf5ff'); g.addColorStop(1, '#f6f1df');
-    x.fillStyle = g; x.fillRect(0, 0, w, hh); x.fillStyle = 'rgba(180,190,200,.55)';
-    for (let i = 0; i < 9; i++) x.fillRect(i * 30, 92 - (i * 37 % 40), 24, 60);
+  const sky = canvasTex(512, 256, (x, w, hh) => {                   // v7：手绘天空（原来是渐变 + 灰色方块楼）：柔和蓝天、卷积云、远处淡蓝的楼和树冠
+    let sd = 7; const R = () => (sd = sd * 16807 % 2147483647) / 2147483647;
+    const g = x.createLinearGradient(0, 0, 0, hh); g.addColorStop(0, '#8fc3ec'); g.addColorStop(0.55, '#c9e4f6'); g.addColorStop(1, '#eef6fa');
+    x.fillStyle = g; x.fillRect(0, 0, w, hh);
+    for (let i = 0; i < 7; i++) { const cx = R() * w, cy = 30 + R() * 70, s0 = 18 + R() * 22;            // 云：几团叠圆 + 底部压平
+      x.fillStyle = 'rgba(255,255,255,0.92)'; for (let k = 0; k < 6; k++) { x.beginPath(); x.arc(cx + (k - 2.5) * s0 * 0.7, cy - Math.sin(k / 5 * Math.PI) * s0 * 0.55, s0 * (0.55 + 0.35 * Math.sin(k / 5 * Math.PI)), 0, 7); x.fill(); }
+      x.fillStyle = 'rgba(205,225,240,0.8)'; x.fillRect(cx - s0 * 2.2, cy + s0 * 0.25, s0 * 4.4, 3); }
+    for (let i = 0; i < 11; i++) { const bw = 26 + R() * 40, bh = 40 + R() * 70, bx0 = i * 48 - 10 + R() * 12;  // 远处的楼：浅雾蓝，带窗格
+      x.fillStyle = i % 2 ? '#b9d0de' : '#c6d9e4'; x.fillRect(bx0, hh - 40 - bh, bw, bh + 40);
+      x.fillStyle = 'rgba(255,255,255,0.45)'; for (let wy = hh - 32 - bh; wy < hh - 46; wy += 11) for (let wx = bx0 + 5; wx < bx0 + bw - 6; wx += 9) x.fillRect(wx, wy, 5, 6);
+      x.strokeStyle = 'rgba(120,150,170,0.45)'; x.lineWidth = 2; x.strokeRect(bx0, hh - 40 - bh, bw, bh + 40); }
+    for (let i = 0; i < 26; i++) { const tx = i * 21 + R() * 10, ty = hh - 18 - R() * 14, r = 12 + R() * 10;   // 近处树冠：薄荷绿两色
+      x.fillStyle = i % 3 ? '#8ccfab' : '#76bf98'; x.beginPath(); x.arc(tx, ty, r, 0, 7); x.fill(); }
+    x.fillStyle = '#6fb48f'; x.fillRect(0, hh - 12, w, 12);
   });
   plane(sky, 3.6, 1.45, 16.4, 1.72, 9.492, Math.PI, true);
   for (const y of [0.97, 2.47]) bx(M.white, 3.76, 0.07, 0.08, 16.4, y, 9.47);
@@ -730,7 +756,7 @@ function buildWorld() {
     if (mat === M.glow) mesh.renderOrder = 2;
     scene.add(mesh);
     if (mat === M.plaster || mat === M.ceiling || mat === M.doorLeaf || mat === M.wood || mat === M.dark) camBlock.push(mesh);   // v6.7：门框 / 深色柜体也挡镜头（以前镜头会穿进门框，半屏是木板）
-    if (![M.glow, M.ceiling, M.panel, M.floor, M.curtain].includes(mat)) addOutline(mesh, 0.0055);          // v5：描边
+    if (![M.glow, M.ceiling, M.panel, M.floor, M.curtain].includes(mat)) addOutline(mesh, 0.0046);          // v5：描边；v7：0.0055 → 0.0046，和人物描边同色、屏幕上同粗
   }
 }
 
@@ -994,6 +1020,7 @@ function animate(c, dt, snap = false) {
     if (ik.elbow) cw(c, side * 0.4, 0.3, 1, _pole).sub(c.g.position); else cw(c, side * 0.35, -1, -0.25, _pole).sub(c.g.position);
     ikArm(arm, fore, hand, _t, _pole, ik.w);
   }
+  if (c.state === 'wall') wallImpactPose(c);
   if (c.lay > 0.002) layPose(c);
   if (gfixOn && !(c.lay > 0.002)) {                                                     // v6.1 贴地：蒙皮后的鞋底采样点最低处 = 地面（不陷、不飘）
     c.g.updateMatrixWorld(true);
@@ -1001,6 +1028,7 @@ function animate(c, dt, snap = false) {
     for (let i = 0; i < idx.length; i++) { m.getVertexPosition(idx[i], _gv); const y = e[1] * _gv.x + e[5] * _gv.y + e[9] * _gv.z + e[13]; if (y < lo) lo = y; }
     if (lo < 1e8) { const d = c.g.position.y + 0.003 - lo; c.gfix = clamp((c.gfix || 0) + d, -0.2, 0.3); c.inner.position.y += d; }
   }
+  if (c.sitFeet && !(c.lay > 0.002)) sitFeet(c);                                     // v7：坐着的人脚踩到地上（原来悬空 14–19 cm）
   // 喷到干粉发白 / 受击闪白
   const wv = c.U.uWhite.value;
   if (wv !== c.white) { c.white = wv; for (const m of c.mats) m.color.copy(m.userData.base).lerp(WHITE, wv); }
@@ -1021,6 +1049,18 @@ const _LU = new V3(), _LS = new V3(), _LN = new V3(), _LA = new V3(), _LB = new 
 function aimBone(bone, child, dir, k) {
   wpos(bone, _LA); wpos(child, _LB); _LB.sub(_LA).normalize(); _LD.copy(_LB).lerp(dir, k).normalize();
   if (_LB.dot(_LD) > 0.9999) return; worldDelta(bone, _LQ.setFromUnitVectors(_LB, _LD));
+}
+const _WR = new V3(), _WU = new V3(0, 1, 0), _WF = new V3(), _WD = new V3();
+function wallImpactPose(c) {
+  const b=c.b, right=_WR.set(Math.cos(c.face),0,-Math.sin(c.face)), up=_WU, front=_WF.set(Math.sin(c.face),0,Math.cos(c.face)), d=_WD;     // v7：每帧不再 new 向量
+  c.rig.rotation.set(0,0,(c.wallIndex%2?1:-1)*0.12); c.rig.position.y=c.PIV; c.inner.position.y=0;c.g.updateMatrixWorld(true);
+  for(const [sg,a,f,h,u,l,foot] of [[1,b.lArm,b.lFore,b.lHand,b.lUp,b.lLeg,b.lFoot],[-1,b.rArm,b.rFore,b.rHand,b.rUp,b.rLeg,b.rFoot]]) {
+    d.copy(right).multiplyScalar(sg*.86).addScaledVector(up,.48).normalize();aimBone(a,f,d,1);
+    d.copy(right).multiplyScalar(sg*.72).addScaledVector(up,.68).normalize();aimBone(f,h,d,1);
+    d.copy(right).multiplyScalar(sg*.34).addScaledVector(up,-.90).addScaledVector(front,.25).normalize();aimBone(u,l,d,1);
+    d.copy(up).multiplyScalar(-.85).addScaledVector(front,-.32).addScaledVector(right,sg*.14).normalize();aimBone(l,foot,d,1);
+  }
+  c.g.updateMatrixWorld(true);
 }
 function layPose(c) {
   const b = c.b, k = c.lay, style = c.layStyle ?? (c.layStyle = chars.indexOf(c) % 5);
@@ -1058,8 +1098,8 @@ function layPose(c) {
   c.inner.position.y = 0; c.rig.position.y = c.PIV + (c.layLift || 0) - c.g.position.y + (Number.isFinite(c.laySurface) ? c.laySurface : c.state === 'bed' ? (c.land?.y || 0.6) : c.state === 'rest' && c.flyTo ? c.flyTo.y - 0.05 : 0); c.g.updateMatrixWorld(true);
   if (c.groundSlide && c.wallPoseKey !== cacheKey) {
     // A side/curl pose is wider than the wall-pin pose: keep its changing silhouette in the room.
-    let maxX=-Infinity;for(const mesh of c.meshes)if(mesh.isSkinnedMesh)for(let i=0;i<mesh.geometry.attributes.position.count;i++){mesh.getVertexPosition(i,_gv);_gv.applyMatrix4(mesh.matrixWorld);maxX=Math.max(maxX,_gv.x);}
-    c.g.position.x -= Math.max(0,maxX+2.025); c.wallPoseKey=cacheKey; c.g.updateMatrixWorld(true);
+    const normal=new V3(Math.sin(c.face),0,Math.cos(c.face)), plane=c.wallIndex<3?-5.5:c.wallIndex<5?2:-3.5; let gap=Infinity;for(const mesh of c.meshes)if(mesh.isSkinnedMesh)for(let i=0;i<mesh.geometry.attributes.position.count;i++){mesh.getVertexPosition(i,_gv);_gv.applyMatrix4(mesh.matrixWorld);gap=Math.min(gap,_gv.dot(normal)-plane);}
+    c.g.position.addScaledVector(normal,Math.max(0,0.025-gap)); c.wallPoseKey=cacheKey; c.g.updateMatrixWorld(true);
   }
   let lo=9;for(const bn of [b.lHand,b.rHand,b.lFoot,b.rFoot,b.head])lo=Math.min(lo,wpos(bn,_LA).y-c.g.position.y);c.layLo=lo;
 }
@@ -1078,9 +1118,28 @@ function flailPose(c) {
   rotWorld(b.lLeg, _A, (0.75 + 0.45 * w2) * k); rotWorld(b.rLeg, _A, (0.6 - 0.45 * w) * k);
 }
 function setIK(ik, x, y, z, w = 1, k = 1) { ik.tw = w; if (k >= 1) ik.p.set(x, y, z); else { ik.p.x += (x - ik.p.x) * k; ik.p.y += (y - ik.p.y) * k; ik.p.z += (z - ik.p.z) * k; } }
+// v7：坐姿腿部 IK —— 动捕坐姿的小腿往前伸，配上 0.465 m 的椅面脚是悬空的。等贴地修正稳定几帧后，按每只脚自己的最低点量一次要往下放多少，
+// 之后每帧用两段 IK 把脚踝放到那个点（膝盖朝前上方），脚掌保持原来的世界朝向。人坐着不动，目标点只算一次。
+const _SF = new V3(), _SQ = new Q4(), _SQ2 = new Q4();
+function sitFeet(c) {
+  c.sitN = (c.sitN || 0) + 1; if (c.sitN < 8) return;
+  c.g.updateMatrixWorld(true);
+  if (!c.sitT) {
+    const m = c.meshes[0], idx = c.tpl.footIdx, lo = [9, 9], fp = [c.b.lFoot.getWorldPosition(new V3()), c.b.rFoot.getWorldPosition(new V3())];
+    for (let i = 0; i < idx.length; i++) { m.getVertexPosition(idx[i], _gv); _gv.applyMatrix4(m.matrixWorld); const k = _gv.distanceToSquared(fp[0]) < _gv.distanceToSquared(fp[1]) ? 0 : 1; if (_gv.y < lo[k]) lo[k] = _gv.y; }
+    // 脚踝目标：水平位置不变，竖直落到鞋底贴地（试过「膝盖正下方」会把腿撑成八字，不用）
+    c.sitT = fp.map((p, k) => lo[k] > 0.012 && lo[k] < 0.5 ? p.clone().setY(p.y - (lo[k] - 0.004)) : null);
+    c.sitDrop = lo.map(v => +v.toFixed(3));
+  }
+  _SF.set(Math.sin(c.face), 0.35, Math.cos(c.face));
+  for (const [u, l, f, t] of [[c.b.lUp, c.b.lLeg, c.b.lFoot, c.sitT[0]], [c.b.rUp, c.b.rLeg, c.b.rFoot, c.sitT[1]]]) {
+    if (!t) continue;
+    f.getWorldQuaternion(_SQ); ikArm(u, l, f, t, _SF, 1); l.updateMatrixWorld(true); f.parent.getWorldQuaternion(_SQ2); f.quaternion.copy(_SQ2.invert().multiply(_SQ));
+  }
+}
 function sitPose(c, seatY) {                                          // 坐姿用动捕里坐着的那几帧；把胯摆到椅面高度
   c.pose = 'sit'; c.g.position.y = 0; animate(c, 0, true); c.g.updateMatrixWorld(true);
-  c.g.position.y = seatY + 0.09 - wpos(c.b.hips).y; c.static = true; c.acts.sit.timeScale = 0; sitters.push(c);   // v6.2：坐姿定在这一帧，但呼吸 / 转头照常
+  c.g.position.y = seatY + 0.09 - wpos(c.b.hips).y; c.static = true; c.sitFeet = true; c.acts.sit.timeScale = 0; sitters.push(c);   // v6.2：坐姿定在这一帧，但呼吸 / 转头照常
 }
 
 /* ============ 粒子（软边精灵）/ 飘字 / 震屏 ============ */
@@ -1226,7 +1285,7 @@ window.addEventListener('keyup', e => {
 });
 window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; punchUp(); if (P) P.kHold = false; useHeld = false; });
 ['contextmenu', 'gesturestart', 'dblclick'].forEach(n => document.addEventListener(n, e => e.preventDefault()));
-document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+document.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });   // v7：滚动中的 touchmove 不可取消，硬取消会刷控制台报错
 
 /* ============ 咏春打斗 ============ */
 let P, e1, m1, m2, e2, e3, grandpa, senior, cig, ext;
@@ -1931,7 +1990,7 @@ function updateEnemy(e, dt) {
         const k = Math.min(e.t / 0.5, 1); ep.lerpVectors(e.from, e.flyTo, k); ep.y = lerp(0, e.flyTo.y - 0.2, k) + Math.sin(k * Math.PI) * 0.55;
         e.rig.rotation.x = -1.57 * ease(k); e.rig.position.y = lerp(e.PIV, 0.25, k); e.face = lerpAngle(e.face, -Math.PI / 2, k);
         e.yawOff = k < 1 ? Math.PI * 2 * ease(k) : 0;                                   // v5：旋转着飞出去
-        if (k >= 1) { e.state = 'rest'; e.t = 0; layDown(e); ep.y = e.flyTo.y - 0.05; addShake(0.6); sfx.slam(); sfx.clatter(); voice(e, 'oof', 0.05); bamText(ep.x, 1.2, ep.z, true, 'slam'); dustBurst(ep.x, 0.5, ep.z, 12, 2.5); }
+        if (k >= 1) { e.state = 'rest'; e.t = 0; e.visible = e.g.visible = true; e.laySurface = e.flyTo.y; e.layStyle = 0; layDown(e); ep.copy(e.flyTo); addShake(0.6); sfx.slam(); sfx.clatter(); voice(e, 'oof', 0.05); bamText(ep.x, 1.2, ep.z, true, 'slam'); dustBurst(ep.x, 0.5, ep.z, 12, 2.5); }
       } else {
         const sp = e.flyV.length(), hit = moveBody(ep, e.flyV.x * dt, e.flyV.z * dt, 0.32); e.flyD += sp * dt;
         e.flyV.multiplyScalar(Math.exp(-3.2 * dt));
@@ -1967,6 +2026,26 @@ function updateEnemy(e, dt) {
   e.moveAmt += (clamp(move, 0, 1.6) - e.moveAmt) * (1 - Math.exp(-10 * dt));
   if (e.state !== 'gone') animate(e, dt);
   if (e.state === 'held' && e.thPin > 0) throwPin(e);
+  if (['held','fly','ko','down','rest','bed','slump'].includes(e.state)) containActor(e); else { e.wallPrev ||= e.g.position.clone(); e.wallPrev.copy(e.g.position); }
+}
+
+// Enforce the actual posed silhouette against walls (furniture is not a wall).
+const _CB = new THREE.Box3(), _CV = new V3();
+function containActor(c) {
+  if (!c.wallPrev) c.wallPrev = c.g.position.clone();
+  const p=c.g.position, old=c.wallPrev;
+  // v7 性能：倒地定格（layStatic）且位置没动过的人，上次已经量过不穿墙 → 不再每帧遍历全身蒙皮顶点（任务后场上躺 4–5 个人，手机每帧白算几万个顶点）
+  if (c.layStatic && c.containOk && p.x === old.x && p.z === old.z) return;
+  const n=Math.max(1,Math.ceil(Math.hypot(p.x-old.x,p.z-old.z)/0.06)), dx=(p.x-old.x)/n,dz=(p.z-old.z)/n;
+  let x=old.x,z=old.z;
+  for(let j=0;j<n;j++){let nx=x+dx,nz=z+dz;for(const w of WALL_COL){if(nx>w[0]-.12&&nx<w[2]+.12&&nz>w[1]-.12&&nz<w[3]+.12){if(x<=w[0])nx=w[0]-.12;else if(x>=w[2])nx=w[2]+.12;else if(z<=w[1])nz=w[1]-.12;else nz=w[3]+.12;}}x=nx;z=nz;}
+  p.x=x;p.z=z;c.g.updateMatrixWorld(true);
+  const box=_CB.makeEmpty(),v=_CV;
+  for(const m of c.meshes)if(m.isSkinnedMesh)for(let i=0;i<m.geometry.attributes.position.count;i+=4){m.getVertexPosition(i,v);v.applyMatrix4(m.matrixWorld);box.expandByPoint(v);}
+  for(const w of WALL_COL){if(box.max.x<=w[0]||box.min.x>=w[2]||box.max.z<=w[1]||box.min.z>=w[3])continue;
+    let sx=0,sz=0;if(w[2]-w[0]<w[3]-w[1])sx=old.x<(w[0]+w[2])/2?w[0]-.015-box.max.x:w[2]+.015-box.min.x;else sz=old.z<(w[1]+w[3])/2?w[1]-.015-box.max.z:w[3]+.015-box.min.z;
+    p.x+=sx;p.z+=sz;box.translate(v.set(sx,0,sz));}
+  old.copy(p);c.g.updateMatrixWorld(true); c.containOk = !!c.layStatic;
 }
 
 /* ============ 演员表 ============ */
@@ -2369,7 +2448,7 @@ function updateExtras(dt) {
       if (u >= 1) {
         c.wallAt = rtime; c.wallIndex = b.i; c.wallY = b.target.y; c.wallBase = b.target.clone(); c.layStyle = b.i % 5; c.landed = true; c.state = 'wall'; cp.copy(b.target);
         c.face = b.wallFace; c.yawOff = 0; c.rig.rotation.set(0, 0, (b.i % 2 ? 1 : -1) * 0.16);
-        c.flail = 0.25; c.blast = null; dustBurst(cp.x, cp.y + 0.8, cp.z, 8, 2); addShake(0.12); sfx.thump();
+        c.flail = 0; c.ikL.tw = c.ikR.tw = c.ikL.w = c.ikR.w = 0; c.blast = null; dustBurst(cp.x, cp.y + 0.8, cp.z, 8, 2); addShake(0.12); sfx.thump();
         animate(c, 0);
         // Place the actual skinned silhouette flush against its wall, never inside it.
         const normal = new V3(Math.sin(c.face),0,Math.cos(c.face));
@@ -2382,13 +2461,14 @@ function updateExtras(dt) {
       animate(c, dt); continue;
     }
     if (c.state === 'wall') {
-      if (c.wallIndex === 3 || c.wallIndex === 4) {
-        const u = clamp((rtime - c.wallAt - 0.45) / 3.2, 0, 1);
+      if (Number.isInteger(c.wallIndex)) {
+        const slideDelay = 0.05 + (c.wallIndex % 3) * 0.025, slideDuration = 1.0 + (c.wallIndex % 5) * 0.18;
+        const u = clamp((rtime - c.wallAt - slideDelay) / slideDuration, 0, 1);
         cp.y = lerp(c.wallY, 0.10, ease(u));
         if (u >= 1) {
           cp.y = 0; c.state = 'rest'; c.flail = 0; c.groundSlide = true;
           // Move the lying body's centre clear of the wall before rolling down.
-          cp.x += Math.sin(c.face) * 0.48; cp.z += Math.cos(c.face) * 0.48; if(c.wallIndex === 4) cp.z += 0.4;
+          cp.x += Math.sin(c.face) * 1.25; cp.z += Math.cos(c.face) * 1.25; if(c.wallIndex === 4) cp.z += 0.4;
           c.ikL.tw = c.ikR.tw = c.ikL.w = c.ikR.w = 0; layDown(c);
         }
       }
@@ -2569,7 +2649,7 @@ const endingAudit = {};
 const cutC = new V3(), kickLog = [];                                              // cutC：她站的位置 = 半圆的圆心 = 回旋踢时支撑脚的落点
 const CUT_ARC = [-1.74, -1.16, -0.58, 0, 0.58, 1.16, 1.74], CUT_R = 0.86;         // 7 个人在她面前 ±100° 的半圆上（相对 cutF 的方位角），肩挨着肩
 const CUT_WORDS = ['啪！', '砰！', '咚！', '嘭！', '咔！', '哒！', '梆！'], CUT_WORDS_EN = ['POW!', 'BAM!', 'WHAM!', 'BOOM!', 'KRAK!', 'SMACK!', 'BONK!'];
-const KICK = { W: (Math.PI * 4 - 3.90) / 15, GAP: 0.58 / 15, PHI: 0.08, HOLD: 0.47 };                        // W pre-contact rotation at full speed; GAP simulation contact spacing; PHI foot offset; HOLD extended kick frame.
+const KICK = { W: (Math.PI * 2 - 3.90) / 9, GAP: 0.58 / 9, PHI: 0.08, HOLD: 0.47 };                        // W pre-contact rotation at full speed; GAP simulation contact spacing; PHI foot offset; HOLD extended kick frame.
 // 每个人被踢飞的样子（按命中顺序）：[沿半径往外, 沿脚扫的方向, 向上的速度, 前后翻 rad/s, 侧翻 rad/s, 自转 rad/s, 弓身（负 = 后仰成弓 / 正 = 对折）, 侧弯]
 const CUT_FLY = [[0.75, 0.65, 2.6, -3, 11, 5, -0.9, 0.5], [0.9, 0.4, 4.3, -6, 8, -7, -1.0, -0.3], [0.6, 0.8, 1.6, 2.5, 13, 4, 0.9, 0.6], [1.0, 0.25, 4.6, -8, 6, 6, -1.1, 0.2],
   [0.7, 0.7, 2.2, -4, 12, -5, -0.8, -0.6], [0.85, 0.5, 3.9, 5, 9, 8, 0.8, 0.4], [0.55, 0.85, 3.2, -6, 10, -6, -1.0, 0.5]];
@@ -2591,7 +2671,7 @@ function updateCutKick(dt) {
     if (t < K.W) { P.yawOff = A1 - K.PHI + om * t; if (P.one) P.one.t = m.dur * K.HOLD * Math.min(t / 0.18, 1); } // both turns at 15 rad/s, no easing or slow motion
     else {                                                                                                // 扫腿：匀速，但脚不会越过「下一个还没被踢中的人」—— 掉帧时脚停在他身上等这一下打出来，不会扫过去了人才飞
       sp.ts = Math.min(sp.sweep ? sp.ts + dt : t - K.W, Ts); const nx = sp.order[sp.n]; if (nx) sp.ts = Math.min(sp.ts, (nx.arc + 0.05 - A0) / om);
-      const ts = sp.ts; P.yawOff = A0 - K.PHI + Math.PI * 4 + om * ts; if (P.one) P.one.t = m.dur * (K.HOLD + 0.03 * ts / Ts); sp.sweep = true; }
+      const ts = sp.ts; P.yawOff = A0 - K.PHI + Math.PI * 2 + om * ts; if (P.one) P.one.t = m.dur * (K.HOLD + 0.03 * ts / Ts); sp.sweep = true; }
     sp.lastT = rtime;
   } else { P.yawOff += sp.vel * dt; sp.vel *= Math.exp(-dt / 0.09); }                                    // 收势：跟着慢动作一起慢下来
   // 支撑脚钉在圆心：整个人绕着支撑脚转，而不是绕着脚下原点甩
@@ -2621,7 +2701,8 @@ function cutHit(c, n, K, ang, t) {
   hitFx(ix, K.y, iz); ringFx(ix, K.y, iz, 0.42, 0xffffff, 0.09); puff(0xfff3c4, ix, K.y, iz, rx * 2, 0.6, rz * 2, 0.22, 0.12, 0.6, 0.8);
   bamText(ix + rx * 0.2, K.y + 0.12, iz + rz * 0.2, false, (getLang() === 'en' ? CUT_WORDS_EN : CUT_WORDS)[n % CUT_WORDS.length], 'cutk');
   sfx.kick(false); sfx.punch(n); addShake(0.25); if (n % 2 === 0) voice(c, 'scream', 0.02);
-  hitstop = 0.025; // one short impact beat, then immediately continue the sweep
+  if (n === 0) slow(0.22, 0.45);
+  hitstop = 0.025; // impact pause, then recover normal speed
 
 }
 async function ending() {
@@ -2664,6 +2745,18 @@ async function ending() {
   for (const c of crowd) { c.sayT = 0; if (c.tag) c.tag.say.textContent = ''; }
   say(P, '谁让你说的！！', 3);
   await rwait(1.1);
+  // v6.8: final manga eye insert, actual nurse mesh, no replacement face assets.
+  for (const c of crowd) c.g.visible = false; // insert camera sits inside the encircling crowd
+  cutPhase = 'eyes'; P.sayT = 0; P.face = cutF; animate(P, 0, true); P.g.updateMatrixWorld(true);
+  const eye = wpos(P.b.head, new V3()), dx = eye.x - cutC.x, dz = eye.z - cutC.z;
+  const ex = dx * Math.cos(cutF) - dz * Math.sin(cutF), ez = dx * Math.sin(cutF) + dz * Math.cos(cutF), ey = eye.y + 0.071;
+  camera.fov = 34; camera.updateProjectionMatrix();
+  camShot([ex, ey, ez + 0.9], [ex, ey, ez]); camShot([ex, ey, ez + 0.68], [ex, ey, ez], 0.42);
+  cutEl.classList.add('eyes', 'lines'); speedLines(0.65);
+  cutFlash.classList.remove('on'); void cutFlash.offsetWidth; cutFlash.classList.add('on');
+  endingAudit.eyeAt = rtime; await rwait(0.8);
+  cutEl.classList.remove('eyes', 'lines');
+  for (const c of crowd) c.g.visible = true;
   // ④ 大回旋踢：转身一圈，伸直的腿沿半圆依次扫中每个人
   cutPhase = 'kick'; appEl.classList.remove('mono'); cutEl.classList.remove('lines'); slowT = 0; hitstop = 0; P.sayT = 0; kickLog.length = 0;
   camShot(CAMS.kick[0], CAMS.kick[1]);
@@ -2672,12 +2765,13 @@ async function ending() {
   P.yawOff = CUT_ARC[CUT_ARC.length - 1] + 0.12 - KICK.PHI;
   P.spin = { t0: rtime, n: 0, lastHit: -9, sweep: false, done: false, vel: 0, ts: 0, lastT: rtime, order: crowd.slice().sort((a, b) => a.arc - b.arc) };
   await until(() => P.spin.done);
+  P.spin = null; P.yawOff = 0; stopOne(P); P.fightT = 0; pp.set(cutC.x, 0, cutC.z);
   // Final contact: flash, burst word, short hit-stop and shake; no sustained slow motion.
   cutPhase = 'boom';
   cutFlash.classList.remove('on'); void cutFlash.offsetWidth; cutFlash.classList.add('on');
   cutWord.innerHTML = BURST + '<span></span>'; cutWord.lastChild.textContent = getLang() === 'en' ? 'KA-BOOM!!' : '轰！！'; cutWord.classList.toggle('en', getLang() === 'en'); cutWord.classList.add('on');
-  slowT = 0; addShake(1.0); hitstop = 0.04; sfx.boom(); sfx.kick(true); sfx.slam(); speedLines(0.7);                              // v6.8: only a brief final impact beat.
-  alarmOn = false; $('alarm').classList.remove('on'); hemi.color.setHex(0xfff6ea); for (const l of lamps) l.material.emissiveIntensity = lampEI;
+  slow(0.18, 0.65); addShake(1.0); hitstop = 0.04; sfx.boom(); sfx.kick(true); sfx.slam(); speedLines(0.7);                              // v6.8: only a brief final impact beat.
+  alarmOn = false; $('alarm').classList.remove('on'); hemi.color.setHex(HEMI_SKY); for (const l of lamps) l.material.emissiveIntensity = lampEI;
   ringFx(cutC.x, 1.15, cutC.z, 1.7, 0xfff1b8, 0.05); dustBurst(cutC.x, 0.05, cutC.z, 18, 4.5);
   camShot([0, 2.4, -6.3], [0, 1.4, 1.0], 1.8);
   await rwait(1.9);
@@ -2692,15 +2786,6 @@ async function ending() {
   say(P, '呼……', 1.1);
   await rwait(1.6);
   endingAudit.wallEnd = rtime;
-  // v6.8: final manga eye insert, actual nurse mesh, no replacement face assets.
-  cutPhase = 'eyes'; P.sayT = 0; P.face = cutF; animate(P, 0, true); P.g.updateMatrixWorld(true);
-  const eye = wpos(P.b.head, new V3()), dx = eye.x - cutC.x, dz = eye.z - cutC.z;
-  const ex = dx * Math.cos(cutF) - dz * Math.sin(cutF), ez = dx * Math.sin(cutF) + dz * Math.cos(cutF), ey = eye.y + 0.071;
-  camera.fov = 34; camera.updateProjectionMatrix();
-  camShot([ex, ey, ez + 0.9], [ex, ey, ez]); camShot([ex, ey, ez + 0.30], [ex, ey, ez], 0.42);
-  cutEl.classList.add('eyes', 'lines'); speedLines(0.65);
-  cutFlash.classList.remove('on'); void cutFlash.offsetWidth; cutFlash.classList.add('on');
-  endingAudit.eyeAt = rtime; await rwait(0.8);
   renderer.domElement.style.transition = 'opacity 800ms ease'; renderer.domElement.style.opacity = '0'; cutEl.classList.remove('eyes', 'lines'); await rwait(0.85);
   camera.fov = 58; camera.updateProjectionMatrix();
   cutPhase = 'panel'; $('cutL1').textContent = L('今天，真清静。'); $('cutL2').textContent = L('—— 下班！'); cutPanel.classList.add('on'); sfx.stamp();

@@ -6,30 +6,23 @@ const V3 = THREE.Vector3;
 const lerp = (a, b, k) => a + (b - a) * k;
 const rad = d => d * Math.PI / 180;
 
-/* ============ 卡通渐变（3 阶）============ */
-export const GRAD = (() => {
-  const n = 64, d = new Uint8Array(n * 4);
+/* ============ 卡通渐变（v7：3 阶 + 柔边）============ */
+// 原来是 Nearest 硬切的 3 阶：交界处锯齿、塑料感。v7 改成 256 级、每个台阶之间用 smoothstep 过渡一小段（约 dot(N,L) 0.05 宽），
+// 读起来仍是清楚的 2–3 阶 cel 阴影，但边缘柔和，接近旷野之息/王国之泪的卡通明暗。
+function celRamp(steps, soft) {                       // steps：[[dot(N,L) 阈值, 亮度 0–255], ...] 从暗到亮
+  const n = 256, d = new Uint8Array(n * 4);
   for (let i = 0; i < n; i++) {
-    const nl = (i + 0.5) / n * 2 - 1;                       // dot(N, L)
-    const v = nl < 0.02 ? 128 : nl < 0.3 ? 200 : 255;
+    const nl = (i + 0.5) / n * 2 - 1; let v = steps[0][1];
+    for (let k = 1; k < steps.length; k++) { const [th, val] = steps[k], t = Math.min(1, Math.max(0, (nl - th + soft) / (2 * soft))), sm = t * t * (3 - 2 * t); v += (val - v) * sm; }
     d.set([v, v, v, 255], i * 4);
   }
   const t = new THREE.DataTexture(d, n, 1, THREE.RGBAFormat);
-  t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true;
+  t.minFilter = t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true;
   return t;
-})();
-// v6：自带贴图的人物（混元生成的小护士）用更柔的 2.5 阶渐变，贴图里的颜色不被压暗
-export const GRAD_SOFT = (() => {
-  const n = 64, d = new Uint8Array(n * 4);
-  for (let i = 0; i < n; i++) {
-    const nl = (i + 0.5) / n * 2 - 1;
-    const v = nl < -0.05 ? 178 : nl < 0.22 ? 218 : 255;
-    d.set([v, v, v, 255], i * 4);
-  }
-  const t = new THREE.DataTexture(d, n, 1, THREE.RGBAFormat);
-  t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true;
-  return t;
-})();
+}
+export const GRAD = celRamp([[0, 158], [0.02, 214], [0.32, 255]], 0.045);   // 暗阶 128 → 158：冷色墙背光面不发灰发脏
+// 自带贴图的人物（混元生成）：更柔的 2.5 阶，贴图里的颜色不被压暗
+export const GRAD_SOFT = celRamp([[0, 182], [-0.05, 220], [0.24, 255]], 0.06);
 export const toon = (color, o = {}) => new THREE.MeshToonMaterial({ color, gradientMap: GRAD, ...o });
 // 把写实材质参数转成卡通材质（丢掉粗糙度/法线/环境反射那一套）
 export function toonFrom(p) {
@@ -39,9 +32,10 @@ export function toonFrom(p) {
 }
 
 /* ============ 描边：反向法线外扩 ============ */
+export const OUTLINE_COL = 0x3f3a42;                                    // v7：人物和场景统一一种描边色（冷暖之间的深灰紫）
 const OUTLINE = new Map();
 // push > 0：把描边壳沿视线往后推这么多米 —— 只在轮廓处露出来，不会从衣褶/脸上的凹处戳出来（v6 高面数扫描模型用）
-export function outlineMat(thick = 0.004, color = 0x5a3d32, push = 0) {
+export function outlineMat(thick = 0.004, color = OUTLINE_COL, push = 0) {
   const key = thick + '|' + color + '|' + push;
   if (OUTLINE.has(key)) return OUTLINE.get(key);
   const m = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide });
@@ -50,7 +44,7 @@ export function outlineMat(thick = 0.004, color = 0x5a3d32, push = 0) {
     sh.vertexShader = 'uniform float uT;\n' + sh.vertexShader.replace('#include <begin_vertex>',
       `#include <begin_vertex>
       { float od = length((modelViewMatrix * vec4(position, 1.0)).xyz);
-        transformed += normalize(normal) * uT * clamp(od / 2.6, 0.75, 3.5); }`);
+        transformed += normalize(normal) * uT * clamp(od / 2.6, 0.7, 4.6); }       // v7：远处上限 3.5 → 4.6，走廊尽头的线不再变细断掉`);
     if (push > 0) sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>',
       `#include <project_vertex>
       mvPosition.xyz += normalize(mvPosition.xyz) * ${push.toFixed(4)}; gl_Position = projectionMatrix * mvPosition;`);
@@ -554,23 +548,34 @@ export function toonifyChar(model, kind, bones, o = {}) {
   const lk = st.limb || 1;
   if (lk !== 1) for (const b of [bones.lArm, bones.rArm, bones.lUp, bones.rUp]) if (b) b.scale.set(lk, 1, lk);
   // —— 描边 ——
-  const ol = st.ol || 0.0034, olc = 0x6a4034;                                                    // v6.2：和主角同一条描边（粗细、颜色）
+  const ol = st.ol || 0.0038, olc = OUTLINE_COL;                                                    // v6.2：和主角同一条描边（粗细、颜色）
   const outlines = [];
   for (const m of meshes) if (m.material !== skin || m === skinMesh) outlines.push(addOutline(m, ol, olc, m === skinMesh ? outlineGeoNoFace(m.geometry, head, kind !== 'nurse') : null));
   for (const p of hairParts) { outlines.push(addOutline(p, ol / st.head, olc)); meshes.push(p); }
   return { mats, meshes, outlines, faceU, head, style: st, kind, expr: 'normal', H };
 }
 // v6：模型自带脸、头发、帽子和衣服贴图 → 只换成卡通光照（保留贴图）+ 轻描边；不做手绘五官、程序化发型、换色、头身比调整
-export const BAKED_TINT = 0xf1f5ff;                                     // v6.1：暖光下肤色偏橙 → 主角材质略往冷色收一点
+export const BAKED_TINT = 0xfffaf6;                                     // v7：环境光改冷色后，人物材质往暖收一点点（原 0xf1f5ff），肤色不发灰
+// v7：人物柔和边缘光（菲涅尔，冷白、很淡），只在轮廓一圈亮起来，不做高光，避免塑料感
+function addRim(mat) {
+  mat.onBeforeCompile = sh => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>',
+      `{ float rimF = 1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0);
+         outgoingLight += vec3(0.86, 0.94, 1.0) * smoothstep(0.58, 0.92, rimF) * 0.17; }
+      #include <opaque_fragment>`);
+  };
+  mat.customProgramCacheKey = () => 'toonRim';
+  return mat;
+}
 function toonifyBaked(sk, o = {}) {
   const mats = [], meshes = [], outlines = [];
   for (const m of sk) {
     const src = m.material;
     if (src.map && src.map.generateMipmaps) { const x = src.map; x.generateMipmaps = false; x.minFilter = THREE.LinearFilter; x.anisotropy = 1; x.needsUpdate = true; }   // UV 岛很碎：mipmap 会把岛外的底色渗进接缝（脸上出现裂纹），关掉
-    const mat = new THREE.MeshToonMaterial({ color: BAKED_TINT, map: src.map || null, gradientMap: GRAD_SOFT, side: THREE.DoubleSide });   // 减面后有零星翻面的三角形，双面画才不会露出描边壳
+    const mat = addRim(new THREE.MeshToonMaterial({ color: BAKED_TINT, map: src.map || null, gradientMap: GRAD_SOFT, side: THREE.DoubleSide }));   // 减面后有零星翻面的三角形，双面画才不会露出描边壳
     mat.userData.base = mat.color.clone(); mat.userData.em = mat.emissive.clone(); mats.push(mat);
     m.material = mat; m.frustumCulled = false; m.castShadow = !!o.shadow; m.receiveShadow = false; meshes.push(m);
-    outlines.push(addOutline(m, o.outline || 0.0034, 0x6a4034, null, 0.022));
+    outlines.push(addOutline(m, o.outline || 0.0038, OUTLINE_COL, null, 0.022));     // v7：0.0034 → 0.0038，和场景描边同色同粗（按屏幕距离换算）
   }
   return { mats, meshes, outlines, faceU: null, head: null, style: { wide: 1 }, kind: 'baked', expr: 'normal', H: null, baked: true, expressionMaps: o.expressionMaps || null, normalMaps: mats.map(m => m.map) };
 }
