@@ -1,8 +1,8 @@
 import * as THREE from './vendor/three.module.js';
 import { GLTFLoader } from './vendor/addons/loaders/GLTFLoader.js';
-import { RoomEnvironment } from './vendor/addons/environments/RoomEnvironment.js';
 import * as SkeletonUtils from './vendor/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from './vendor/addons/utils/BufferGeometryUtils.js';
+import { toonFrom, addOutline, outlineGroup, toonifyChar, setFace, STYLE, healSeams } from './toon.js';   // v5 卡通渲染；v6 主角换成自带贴图的 nurse_hy.glb
 
 /* ============ 基础 ============ */
 const $ = id => document.getElementById(id);
@@ -20,13 +20,13 @@ const MOBILE = matchMedia('(pointer:coarse)').matches;
 
 let W = 1, H = 1, rot = false;
 const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MOBILE ? 1.5 : 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));                 // v4.3：手机也放开到 2
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
+renderer.toneMapping = THREE.NoToneMapping;                                        // v5：卡通渲染不压色，粉彩色才干净
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0b0d10);
+scene.background = new THREE.Color(0xfaf1e2);
+scene.fog = new THREE.Fog(0xfaf1e2, 10, 36);                                        // v5：轻雾，远处泛奶油色
 const camera = new THREE.PerspectiveCamera(58, 1, 0.12, 80);
 
 function resize() {
@@ -43,20 +43,18 @@ window.addEventListener('orientationchange', () => setTimeout(resize, 300));
 resize();
 const mapPt = e => rot ? { x: e.clientY, y: window.innerWidth - e.clientX } : { x: e.clientX, y: e.clientY };
 
-/* ============ 灯光：环境贴图 + 冷白顶光 ============ */
-{
-  const pm = new THREE.PMREMGenerator(renderer);
-  scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
-  pm.dispose();
-}
-const hemi = new THREE.HemisphereLight(0xf4f8ff, 0xd6d0c6, 1.35);
+/* ============ 灯光（v5 卡通）：暖色主光 + 偏蓝紫的环境光（暗部发冷） ============ */
+const hemi = new THREE.HemisphereLight(0xfff6ea, 0xe9d6d2, 1.7);        // v6：暗部从蓝紫改成暖粉，和小护士的粉色制服一个调
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xf4f8ff, 1.0);
+const sun = new THREE.DirectionalLight(0xffe9cc, 1.42);
 sun.castShadow = true;
-sun.shadow.mapSize.set(MOBILE ? 1024 : 2048, MOBILE ? 1024 : 2048);
+sun.shadow.mapSize.set(2048, 2048);                                                // v4.3：护士身上的阴影要细，统一 2048
 Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 1, far: 20 });
 sun.shadow.bias = -0.0015; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
+// v4.3：跟着小护士的轮廓柔光（在她身后上方、镜头对面），只为把头发/肩膀的边勾出来
+const rim = new THREE.SpotLight(0xfff0e4, 0, 4.2, 0.5, 1, 1.6);
+scene.add(rim, rim.target);
 
 /* ============ 音效（WebAudio 合成） ============ */
 let ac = null, noiseBuf = null, sprayGain = null;
@@ -122,12 +120,6 @@ function loadTex(file, srgb, dir = 'tex', onLoad) {
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
-texLoader.load('./assets/tex/plaster_diff.jpg', t => {
-  const c = document.createElement('canvas'); c.width = c.height = 512; const x = c.getContext('2d');
-  x.drawImage(t.image, 0, 0, 512, 512); x.fillStyle = 'rgba(255,250,240,0.86)'; x.fillRect(0, 0, 512, 512);   // 暖白，别发灰
-  const m = new THREE.CanvasTexture(c); m.colorSpace = THREE.SRGBColorSpace; m.wrapS = m.wrapT = THREE.RepeatWrapping; m.anisotropy = 4;
-  M.plaster.map = m; M.plaster.needsUpdate = true;
-});
 const FONT = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif';
 function canvasTex(w, h, draw) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -145,30 +137,26 @@ function textTex(text, o = {}) {
 }
 
 /* ============ 场景搭建：合批几何体 ============ */
-const std = (color, rough = 0.7, metal = 0, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
+// v5：全部卡通材质（3 阶渐变），粉彩配色；不再用写实照片贴图
+const std = (color, _rough = 0.7, _metal = 0, extra = {}) => toonFrom({ color, ...extra });
 const M = {
-  plaster: std(0xfff8ec, 0.9, 0, { envMapIntensity: 0.45, emissive: 0xfff0dc, emissiveIntensity: 0.2 }),
-  floor: std(0xd8d0c2, 0.45, 0, { map: loadTex('floor.jpg', true, 'gen'), envMapIntensity: 0.9 }),          // v3：GPT 地砖，一张图 4×4 块
-  wood: std(0xffffff, 0.55, 0, { map: loadTex('wood_diff.jpg', true) }),
-  white: std(0xf4f4f2, 0.35), cream: std(0xe9e2d2, 0.6), rail: std(0xeeeeea, 0.5),
-  teal: std(0x2f9c98, 0.45), skirt: std(0x6f7a80, 0.6),
-  metal: std(0xc9ced3, 0.3, 0.85), dark: std(0x23262b, 0.5), black: std(0x101114, 0.35),
-  seat: std(0x1f5fae, 0.35), sheet: std(0xf7f8fa, 0.9), blanket: std(0xbfd9ea, 0.95), curtain: std(0x66c2c4, 0.9),
-  doorLeaf: std(0xe6dcc6, 0.5), glass: std(0x2c3b46, 0.08, 0.2), red: std(0xc8201e, 0.4), green: std(0x3d8a4a, 0.8),
-  pot: std(0xb9b2a6, 0.7), paper: std(0xfafafa, 0.9), blueBox: std(0x3a86c8, 0.6), folder: std(0x2a4f8f, 0.6),
-  panel: new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
-  ceiling: new THREE.MeshBasicMaterial({ color: 0xd9dcdc }),
-  glow: new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false }),
+  // v6 色板：奶油白墙 / 薄荷绿扶手带 / 暖木 / 粉 —— 取自 ref/toon_nurse_concept.png 和新主角的贴图
+  plaster: std(0xfff5e6), floor: std(0xffffff, 0, 0, { map: loadTex('floor.jpg', true, 'gen_toon') }),     // 手绘风地砖，一张图 4×4 块
+  wood: std(0xe2bd92), white: std(0xfdf9f1), cream: std(0xf6e8d0), rail: std(0xfbf5ea),
+  teal: std(0x8fdcc0), skirt: std(0xdcc4b4), dado: std(0xe6f5ec),
+  metal: std(0xdcdde0), dark: std(0x7a625a), black: std(0x4c3c3a),
+  seat: std(0x9fd6cc), sheet: std(0xfdfaf5), blanket: std(0xf7c9d4), curtain: std(0xa8e4d2),
+  doorLeaf: std(0xf3dcbb), glass: std(0xa9d8e4), red: std(0xf07a6c), green: std(0x8fd198),
+  pot: std(0xe2cdb4), paper: std(0xfffdf8), blueBox: std(0x9ccbe8), folder: std(0xf2a4b8),
+  panel: new THREE.MeshBasicMaterial({ color: 0xfffdf2, toneMapped: false, fog: false }),
+  ceiling: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+  glow: new THREE.MeshBasicMaterial({ color: 0xfff6dc, transparent: true, opacity: 0.26, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
 };
-M.ceiling.map = canvasTex(128, 128, (x, w, h) => {
-  x.fillStyle = '#f2f3f1'; x.fillRect(0, 0, w, h);
-  for (let i = 0; i < 260; i++) { x.fillStyle = `rgba(120,125,125,${Math.random() * 0.22})`; x.fillRect(Math.random() * w, Math.random() * h, 2, 1); }
-  x.strokeStyle = '#b9bdbd'; x.lineWidth = 3; x.strokeRect(0, 0, w, h);
+M.ceiling.map = canvasTex(128, 128, (x, w, h) => {                 // 吊顶：奶油色方格板，手绘细线
+  x.fillStyle = '#fbf5ea'; x.fillRect(0, 0, w, h);
+  x.strokeStyle = '#e4d8c6'; x.lineWidth = 4; x.strokeRect(0, 0, w, h);
 });
 M.ceiling.map.wrapS = M.ceiling.map.wrapT = THREE.RepeatWrapping;
-// v3.1：GPT 贴图，存在就用（加载失败保留上面的程序化兜底）
-loadTex('ceiling.jpg', true, 'gen', t => { t.repeat.set(0.25, 0.25); M.ceiling.map = t; M.ceiling.color.set(0xe6e8e8); M.ceiling.needsUpdate = true; });   // 一张图 4×4 块矿棉板，每块 0.6 m
-loadTex('curtain.jpg', true, 'gen', t => { M.curtain.map = t; M.curtain.color.set(0xeef6f3); M.curtain.needsUpdate = true; });
 M.curtain.side = THREE.DoubleSide;
 
 M.glow.map = canvasTex(64, 64, (x, w, h) => {
@@ -225,7 +213,7 @@ function solid(x1, z1, x2, z2) {
   COL.push([x1, z1, x2, z2]);
 }
 function plane(tex, w, h, x, y, z, ry, lit = false) {
-  const m = lit ? new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, color: lit === true ? 0xffffff : lit }) : new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 });
+  const m = lit ? new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, color: lit === true ? 0xffffff : lit }) : toonFrom({ map: tex, roughness: 0.6 });
   const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m);
   p.position.set(x, y, z); p.rotation.y = ry; scene.add(p); return p;
 }
@@ -277,6 +265,7 @@ function buildWorld() {
       const o = s * (WT / 2);
       const strip = (mat, hh, y, dep) => ax === 'x' ? bx(mat, L, hh, dep, mid, y, c + o + s * dep / 2) : bx(mat, dep, hh, L, c + o + s * dep / 2, y, mid);
       strip(M.rail, 0.24, 0.92, 0.03); strip(M.teal, 0.12, 0.92, 0.045); strip(M.skirt, 0.13, 0.065, 0.02);
+      strip(M.dado, 0.67, 0.465, 0.008);                               // v6：扶手带以下刷一层很淡的薄荷绿墙裙
     }
   }
   function wallRun(ax, c, a, b, sides, gaps = []) {
@@ -315,6 +304,7 @@ function buildWorld() {
     const w = alongX ? 1.2 : 0.3, d = alongX ? 0.3 : 1.2;
     bx(M.panel, w, 0.02, d, x, WH - 0.012, z); bx(M.metal, w + 0.06, 0.012, d + 0.06, x, WH - 0.005, z);
     const g = new THREE.PlaneGeometry(w + 2.2, d + 2.2); g.rotateX(-Math.PI / 2); g.translate(x, 0.006, z); addGeo(M.glow, g);
+    const hz = new THREE.PlaneGeometry(w + 1.1, d + 1.1); hz.rotateX(Math.PI / 2); hz.translate(x, WH - 0.03, z); addGeo(M.glow, hz);   // v5：灯周围一圈柔光（代替后处理 bloom，手机省电）
   }
   for (let x = 0; x <= 24; x += 3) light(x, 0);
   for (const x of [-12, -9, -6, -3.6]) for (const z of [-1.9, 1.3]) light(x, z, true);
@@ -340,7 +330,7 @@ function buildWorld() {
     const cell = { '医生办公室': 'doctor', '治疗室': 'treat' }[label];
     if (cell) sign(cell, 0.5, x + 0.9, 1.72, zFace + s * 0.012, s > 0 ? 0 : Math.PI);
     else plane(textTex(label, { w: 256, h: 112, bg: '#e9eef2', fg: '#1d4f8a', size: 46, border: '#1d4f8a' }), 0.42, 0.185, x + 0.86, 1.72, zFace + s * 0.012, s > 0 ? 0 : Math.PI);
-    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), new THREE.MeshStandardMaterial({ color: 0x7a1512, roughness: 0.25, emissive: 0xff1500, emissiveIntensity: 0 }));
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), toonFrom({ color: 0x7a1512, roughness: 0.25, emissive: 0xff1500, emissiveIntensity: 0 }));
     lamp.position.set(x, 2.42, zFace + s * 0.05); scene.add(lamp); lamps.push(lamp);
     bx(M.rail, 0.14, 0.05, 0.06, x, 2.34, zFace + s * 0.03);
   }
@@ -434,9 +424,10 @@ function buildWorld() {
     l.position.set(-8.5 + (i % 6) * 0.2, 1.78 - (i >= 6 ? 0.2 : 0), 5.42); scene.add(l); if (on) blinkers.push(l);
   }
   // 宣传栏、绿植
-  plane(BOARD_TEX, 1.74, 1.16, -13.985, 1.72, 1.5, Math.PI / 2, 0xdedede);            // v3：健康宣教栏（大厅 + 走廊各一块）
+  // v4.1：宣教栏贴图面原来和金属底框的正面共面（大厅那块完全重合）→ 深度打架出黑白格；贴图面前移 8 mm + polygonOffset
+  for (const p of [plane(BOARD_TEX, 1.74, 1.16, -13.977, 1.72, 1.5, Math.PI / 2, 0xdedede), plane(BOARD_TEX, 1.86, 1.24, 4.3, 1.82, -1.977, 0, 0xdedede)]) { p.material.polygonOffset = true; p.material.polygonOffsetFactor = -2; p.material.polygonOffsetUnits = -8; }
   bx(M.metal, 0.02, 1.2, 1.78, -13.995, 1.72, 1.5);
-  plane(BOARD_TEX, 1.86, 1.24, 4.3, 1.82, -1.984, 0, 0xdedede); bx(M.metal, 1.9, 1.28, 0.02, 4.3, 1.82, -1.995);
+  bx(M.metal, 1.9, 1.28, 0.02, 4.3, 1.82, -1.995);
   function plant(x, z) {
     cy(M.pot, 0.2, 0.15, 0.4, x, 0.2, z); solid(x - 0.2, z - 0.2, x + 0.2, z + 0.2);
     for (let i = 0; i < 9; i++) { const g = new THREE.SphereGeometry(0.2, 6, 5); g.scale(0.5, 1.5, 0.22); g.rotateZ(rand(-0.6, 0.6)); g.rotateY(i * 0.7); g.translate(x + Math.sin(i * 0.7) * 0.1, 0.75 + (i % 3) * 0.12, z + Math.cos(i * 0.7) * 0.1); addGeo(M.green, g); }
@@ -495,7 +486,7 @@ function buildWorld() {
   function ivPole(x, z) {
     cy(M.metal, 0.014, 0.014, 1.9, x, 0.95, z); for (let i = 0; i < 5; i++) bx(M.metal, 0.5, 0.025, 0.03, x, 0.03, z, i * Math.PI / 5 * 2);
     bx(M.metal, 0.34, 0.012, 0.012, x, 1.88, z);
-    const bag = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.19, 0.035), new THREE.MeshStandardMaterial({ color: 0xdff3ff, transparent: true, opacity: 0.6, roughness: 0.1 }));
+    const bag = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.19, 0.035), toonFrom({ color: 0xdff3ff, transparent: true, opacity: 0.6, roughness: 0.1 }));
     bag.position.set(x + 0.13, 1.76, z); scene.add(bag);
   }
   BED.z.forEach((z, i) => {
@@ -565,6 +556,7 @@ function buildWorld() {
     if (mat === M.glow) mesh.renderOrder = 2;
     scene.add(mesh);
     if (mat === M.plaster || mat === M.ceiling || mat === M.doorLeaf) camBlock.push(mesh);
+    if (![M.glow, M.ceiling, M.panel, M.floor, M.curtain].includes(mat)) addOutline(mesh, 0.0055);          // v5：描边
   }
 }
 
@@ -574,6 +566,7 @@ function buildWorld() {
 const gltfLoader = new GLTFLoader(manager);
 const loadGLB = f => new Promise((res, rej) => gltfLoader.load('./assets/chars/' + f, res, undefined, rej));
 const CHAR_FILES = ['nurse', 'senior', 'e1', 'm1', 'm2', 'e2', 'e3', 'patient', 'bgf', 'bgm'];
+const CHAR_GLB = { nurse: 'nurse_hy' };                                 // v6：主角换成混元生成 + 重新绑骨的 nurse_hy.glb（旧 nurse.glb 不再加载）
 const BN = { hips: 'Hips', spine: 'Spine', spine1: 'Spine1', spine2: 'Spine2', neck: 'Neck', head: 'Head',
   lArm: 'LeftArm', lFore: 'LeftForeArm', lHand: 'LeftHand', rArm: 'RightArm', rFore: 'RightForeArm', rHand: 'RightHand',
   lUp: 'LeftUpLeg', lLeg: 'LeftLeg', lFoot: 'LeftFoot', lToe: 'LeftToeBase', rUp: 'RightUpLeg', rLeg: 'RightLeg', rFoot: 'RightFoot' };
@@ -584,8 +577,8 @@ let TPL = {}, ANIM = { meta: {}, clips: [], hip: 0.77 };
 const LOOPS = { idle: 1, fidle: 1, walk: 1, run: 1, scold: 1, phone: 1, sit: 1 };
 function prepTemplate(gltf) {
   const s = gltf.scene; s.updateMatrixWorld(true);
-  const b = findBones(s); let top = 0;
-  s.traverse(m => { if (m.isSkinnedMesh) { m.geometry.computeBoundingBox(); top = Math.max(top, m.geometry.boundingBox.max.y); } });
+  const b = findBones(s); let top = 0, baked = true;
+  s.traverse(m => { if (m.isSkinnedMesh) { m.geometry.computeBoundingBox(); top = Math.max(top, m.geometry.boundingBox.max.y); if (/_skin$/.test(m.material.name || '')) baked = false; } });
   // 动捕剪辑只留旋转轨 + 胯的位移轨；位移按这个人的胯高缩放（腿长不同也不会陷地/悬空）
   const k = b.hips.position.y / ANIM.hip, clips = {};
   for (const src of ANIM.clips) {
@@ -596,7 +589,8 @@ function prepTemplate(gltf) {
     }
     clips[src.name] = new THREE.AnimationClip(src.name, src.duration, tracks);
   }
-  return { scene: s, hipH: wpos(b.hips).y, height: top, clips, k };
+  let heal = null; if (baked) s.traverse(m => { if (m.isSkinnedMesh) { heal = healSeams(m.geometry); heal.pass2 = healSeams(m.geometry, 0.005, 0.009).boundaryMid; } });      // v6：缝上减面留下的接缝裂纹
+  return { scene: s, hipH: wpos(b.hips).y, height: top, clips, k, baked, heal };
 }
 
 const chars = [], WHITE = new THREE.Color(0xf2f2f2);
@@ -605,20 +599,12 @@ function makeChar(kind, o = {}) {
   const g = new THREE.Group(), rig = new THREE.Group(), hold = new THREE.Group(), inner = new THREE.Group();
   const model = SkeletonUtils.clone(tpl.scene);
   inner.add(model);
-  const s = (o.height || tpl.height) / tpl.height, wide = o.wide || 1; inner.scale.set(s * wide, s, s * wide);
+  const s = (o.height || tpl.height) / tpl.height, wide = o.wide || (!tpl.baked && STYLE[kind] && STYLE[kind].wide) || 1; inner.scale.set(s * wide, s, s * wide);
   const PIV = tpl.hipH * s; rig.position.y = PIV; hold.position.y = -PIV;
+  if (tpl.baked) inner.position.y = 0;                                    // （鞋底抬高在 animate() 里和下蹲一起算）
   g.add(rig); rig.add(hold); hold.add(inner); scene.add(g);
-  const mats = [], meshes = [];
-  model.traverse(m => {
-    if (!m.isSkinnedMesh) return;
-    const src = m.material, mat = src.clone(), n = src.name || '';
-    if (src.transparent || /_(hair|brow|lash)$/.test(n)) { mat.transparent = false; mat.alphaTest = 0.42; mat.side = THREE.DoubleSide; mat.depthWrite = true; }   // 发片/眉毛/睫毛：镂空
-    if (o.cloth !== undefined && /_cl\d$/.test(n)) mat.color.set(o.cloth);            // 背景人物复用模型时换衣服颜色
-    if (o.hair !== undefined && /_(hair|brow)$/.test(n)) mat.color.set(o.hair);
-    mat.envMapIntensity = 0.85; mat.userData.base = mat.color.clone();
-    m.material = mat; m.frustumCulled = false; m.castShadow = !!o.shadow; m.receiveShadow = false; mats.push(mat); meshes.push(m);
-  });
   const b = findBones(model);
+  const tn = toonifyChar(model, kind, b, o), mats = tn.mats, meshes = tn.meshes;          // v5：卡通材质 + 手绘五官 + 程序化发型 + 描边
   const mixer = new THREE.AnimationMixer(model);
   g.updateMatrixWorld(true);
   const sh = wpos(b.lArm).y, reach = wpos(b.lArm).distanceTo(wpos(b.lFore)) + wpos(b.lFore).distanceTo(wpos(b.lHand));
@@ -626,7 +612,7 @@ function makeChar(kind, o = {}) {
     U: { uWhite: { value: 0 } }, white: 0, mats, meshes, PIV, s, sh, reach, headH: tpl.height * s, hipK: PIV / ANIM.hip,
     face: 0, yawOff: 0, kneel: 0, moveAmt: 0, lean: 0, bend: 0, twist: 0, flash: 0, t: 0, state: 'idle', knock: new V3(),
     ikL: { p: new V3(0.1, 1.2, 0.3), w: 0, tw: 0, elbow: false }, ikR: { p: new V3(-0.1, 1.2, 0.3), w: 0, tw: 0, elbow: false },
-    name: o.name || '', sayT: 0, tag: null, visible: true, savedOk: false };
+    name: o.name || '', sayT: 0, tag: null, visible: true, savedOk: false, toon: tn, blinkT: rand(1, 4) };
   c.mb = [b.spine, b.spine1, b.spine2, b.neck, b.lArm, b.lFore, b.rArm, b.rFore, b.lUp, b.lLeg, b.rUp, b.rLeg];
   c.saved = c.mb.map(() => new Q4());
   act(c, 'idle').time = rand(0, 1.5);
@@ -739,7 +725,7 @@ function animate(c, dt, snap = false) {
   for (let i = 0; i < mb.length; i++) sv[i].copy(mb[i].quaternion);
   c.savedOk = true;
   c.g.rotation.y = c.face + c.yawOff;
-  c.inner.position.y = -c.kneel * 0.4 * c.s;
+  c.inner.position.y = -c.kneel * 0.4 * c.s + (c.tpl.baked ? 0.03 : 0);   // v6：新主角站姿时鞋底会陷进地面约 4 cm，整体抬 3 cm
   _ax.set(Math.cos(c.face), 0, -Math.sin(c.face));
   const pitch = c.bend - c.lean;                                   // 正 = 前倾，负 = 后仰
   if (Math.abs(pitch) > 0.002) { rotWorld(c.b.spine, _ax, pitch * 0.5); rotWorld(c.b.spine2, _ax, pitch * 0.35); rotWorld(c.b.neck, _ax, -c.lean * 0.5); }
@@ -755,6 +741,15 @@ function animate(c, dt, snap = false) {
   // 喷到干粉发白 / 受击闪白
   const wv = c.U.uWhite.value;
   if (wv !== c.white) { c.white = wv; for (const m of c.mats) m.color.copy(m.userData.base).lerp(WHITE, wv); }
+  // v5：表情（手绘五官贴图切换）
+  c.blinkT -= dt; if (c.blinkT < -0.12) c.blinkT = rand(2, 5);
+  const st = c.state; let ex = 'normal';
+  if (c.ko || st === 'ko' || st === 'down' || st === 'slump' || st === 'fly' || st === 'rest' || st === 'fade') ex = 'ko';
+  else if (c.hitT > 0.05 || c.flash > 0 || st === 'kneel' || st === 'stun' || st === 'stagger' || (c === P && (P.stun > 0 || P.hurtT > 1.5))) ex = 'hurt';
+  else if (c.blinkT < 0) ex = 'blink';
+  else if (c === P) ex = P.fightT > 0 ? 'fight' : 'normal';
+  else if (c.active) ex = 'angry';
+  setFace(c, ex);
 }
 function setIK(ik, x, y, z, w = 1, k = 1) { ik.tw = w; if (k >= 1) ik.p.set(x, y, z); else { ik.p.x += (x - ik.p.x) * k; ik.p.y += (y - ik.p.y) * k; ik.p.z += (z - ik.p.z) * k; } }
 function sitPose(c, seatY) {                                          // 坐姿用动捕里坐着的那几帧；把胯摆到椅面高度
@@ -778,6 +773,26 @@ function dustBurst(x, y, z, n, sp = 2.5) {
   for (let i = 0; i < n; i++) { const a = rand(0, 6.28), s = rand(0.5, 1) * sp; puff(0xcfc8ba, x, y + rand(0, 0.15), z, Math.cos(a) * s, rand(0.2, 1.2), Math.sin(a) * s, rand(0.5, 0.9), 0.25, 1.1, 0.45); }
 }
 function hitFx(x, y, z) { puff(0xffffff, x, y, z, 0, 0, 0, 0.09, 0.22, 0.5, 0.85); puff(0xd8d2c8, x, y, z, rand(-0.6, 0.6), rand(0.2, 0.8), rand(-0.6, 0.6), 0.3, 0.1, 0.4, 0.4); }
+// v5 漫画式打击反馈：冲击波环 + 拟声字 + 速度线
+const rings = [];
+for (let i = 0; i < 8; i++) {
+  const m = new THREE.Mesh(new THREE.RingGeometry(0.78, 1, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, depthTest: false, side: THREE.DoubleSide, toneMapped: false, fog: false }));
+  m.visible = false; m.renderOrder = 5; scene.add(m); rings.push({ m, life: 0, max: 1, s1: 1 });
+}
+let ringI = 0;
+function ringFx(x, y, z, size = 0.55, color = 0xfff1b8, life = 0.22) {
+  const r = rings[ringI = (ringI + 1) % rings.length];
+  r.m.material.color.setHex(color); r.m.position.set(x, y, z); r.life = r.max = life; r.s1 = size; r.m.visible = true; r.m.scale.setScalar(0.05);
+}
+const BAM = ['BAM!', 'POW!', '啪！', '咚！', 'WHAM!', '砰！'];
+function bamText(x, y, z, big = false, word) {
+  const s = toScreen(_v2.set(x, y, z)); if (!s.ok) return;
+  const d = document.createElement('div'); d.className = 'bam' + (big ? ' big' : ''); d.textContent = word || BAM[Math.floor(Math.random() * BAM.length)];
+  d.style.left = s.x + rand(-36, 36) + 'px'; d.style.top = s.y - rand(24, 64) + 'px'; d.style.setProperty('--r', rand(-16, 16).toFixed(0) + 'deg');
+  ui.appendChild(d); setTimeout(() => d.remove(), 620);
+}
+const speedEl = $('speed');
+function speedLines(dur = 0.32) { speedEl.classList.remove('on'); void speedEl.offsetWidth; speedEl.style.animationDuration = dur + 's'; speedEl.classList.add('on'); }
 const debris = [], tmpV = new V3();
 function toScreen(v) { tmpV.copy(v).project(camera); return { x: (tmpV.x * 0.5 + 0.5) * W, y: (-tmpV.y * 0.5 + 0.5) * H, ok: tmpV.z < 1 && tmpV.z > -1 }; }
 function floatText(pos, y, text, cls = '') {
@@ -802,7 +817,7 @@ const joyEl = $('joy'), knob = $('knob'), layer = $('layer');
 layer.addEventListener('pointerdown', e => {
   const p = mapPt(e);
   if (e.pointerType !== 'mouse' && p.x < W * 0.45 && joyId === null) {
-    joyId = e.pointerId; joy0 = p; joyEl.style.left = (p.x - 56) + 'px'; joyEl.style.top = (p.y - 56) + 'px'; joyEl.style.bottom = 'auto';
+    joyId = e.pointerId; joy0 = p; joyEl.style.left = (p.x - 56) + 'px'; joyEl.style.top = (p.y - 56) + 'px'; joyEl.style.bottom = 'auto'; joyEl.classList.add('on');
   } else if (lookId === null) { lookId = e.pointerId; lookLast = p; }
   try { layer.setPointerCapture(e.pointerId); } catch (_) {}
   e.preventDefault();
@@ -818,27 +833,37 @@ layer.addEventListener('pointermove', e => {
   }
 });
 const pUp = e => {
-  if (e.pointerId === joyId) { joyId = null; joy.x = joy.y = 0; knob.style.transform = ''; }
+  if (e.pointerId === joyId) { joyId = null; joy.x = joy.y = 0; knob.style.transform = ''; joyEl.style.left = joyEl.style.top = joyEl.style.bottom = ''; joyEl.classList.remove('on'); }
   if (e.pointerId === lookId) lookId = null;
 };
 layer.addEventListener('pointerup', pUp); layer.addEventListener('pointercancel', pUp);
 function bindBtn(el, down, up) {
-  el.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); el.classList.add('on'); down(); });
+  el.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); try { el.setPointerCapture(e.pointerId); } catch (_) {} el.classList.add('on'); down(); });
   const u = () => { if (!el.classList.contains('on')) return; el.classList.remove('on'); up && up(); };
   ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => el.addEventListener(n, u));
 }
-const bPunch = $('bPunch'), bPunchT = $('bPunchT'), bParry = $('bParry'), bUse = $('bUse'), bGrab = $('bGrab'), bUseT = $('bUseT'), bKick = $('bKick');
-bindBtn(bKick, () => doKick());
-bindBtn(bPunch, () => punchDown(), () => punchUp());
-bindBtn(bParry, () => doParry());
-bindBtn(bGrab, () => doGrab());
+// v6 手游布局：右下大【普攻】+ 弧形 3 技能 + 【闪避】；电脑 WASD 移动 · J 普攻 · U/I/O 技能 · 空格闪避 · E 灭火器
+const bAtk = $('bAtk'), bS1 = $('bS1'), bS2 = $('bS2'), bS3 = $('bS3'), bDodge = $('bDodge'), bUse = $('bUse'), bUseT = $('bUseT');
+const CD = { s1: 0, s2: 0, s3: 0, dodge: 0 }, CDM = { s1: 2.2, s2: 6, s3: 8, dodge: 1.1 };      // 剩余冷却 / 本次冷却总长（秒）
+const setCd = (k, v) => { CD[k] = v; CDM[k] = v; };
+for (const [el, k] of [[bS1, 's1'], [bS2, 's2'], [bS3, 's3'], [bDodge, 'dodge']]) { el._k = k; el._cd = el.querySelector('.cd'); el._t = el.querySelector('.cd b'); }
+bindBtn(bAtk, () => punchDown(), () => punchUp());
+bindBtn(bS1, () => kickDown(), () => kickUp());
+bindBtn(bS2, () => doFlurry());
+bindBtn(bS3, () => doGrab());
+bindBtn(bDodge, () => doDodge());
 bindBtn(bUse, () => useDown(), () => { useHeld = false; });
+const KEYBTN = { j: bAtk, u: bS1, i: bS2, o: bS3, ' ': bDodge, e: bUse };
 window.addEventListener('keydown', e => {
-  const k = e.key.toLowerCase(); if (e.repeat) return;
-  keys[k] = true;
-  if (k === 'j') punchDown(); if (k === 'l') doParry(); if (k === 'k') doGrab(); if (k === 'e') useDown(); if (k === 'i') doKick();
+  const k = e.key.toLowerCase(); if (k === ' ') e.preventDefault(); if (e.repeat) return;
+  keys[k] = true; if (KEYBTN[k]) KEYBTN[k].classList.add('on');
+  if (k === 'j') punchDown(); else if (k === 'u') kickDown(); else if (k === 'i') doFlurry(); else if (k === 'o') doGrab(); else if (k === ' ') doDodge(); else if (k === 'e') useDown();
 });
-window.addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys[k] = false; if (k === 'j') punchUp(); if (k === 'e') useHeld = false; });
+window.addEventListener('keyup', e => {
+  const k = e.key.toLowerCase(); keys[k] = false; if (KEYBTN[k]) KEYBTN[k].classList.remove('on');
+  if (k === 'j') punchUp(); else if (k === 'u') kickUp(); else if (k === 'e') useHeld = false;
+});
+window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; punchUp(); if (P) P.kHold = false; useHeld = false; });
 ['contextmenu', 'gesturestart', 'dblclick'].forEach(n => document.addEventListener(n, e => e.preventDefault()));
 document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
 
@@ -862,58 +887,56 @@ function showCombo() {
   comboB.textContent = '×' + P.combo; comboEl.classList.toggle('on', P.combo >= 2); comboEl.classList.toggle('x2', P.counterT > 0);
   comboEl.classList.remove('hit'); void comboEl.offsetWidth; comboEl.classList.add('hit');
 }
+// 普攻：连点（或按住）打 4 段连招，第 4 段是重击；停手 0.55 s 连招段数归零
 function punchDown() {
   if (!started || frozen) return;
-  P.held = true; P.heldT = 0;
-  if (P.combo >= 10 && P.state === 'free' && P.stun <= 0) { P.charging = true; return; }   // 金色「寸劲」：按住蓄力
-  P.queue = Math.min(P.queue + 1, 2);
+  P.held = true; P.heldT = 0; P.queue = Math.min(P.queue + 1, 2);
 }
-function punchUp() {
-  if (!P.held) return; P.held = false;
-  if (P.charging) { P.charging = false; if (P.heldT >= 0.4) doCun(); else P.queue = Math.min(P.queue + 1, 2); }
-}
+function punchUp() { if (P) P.held = false; }
 function startPunch() {
   if (holding) dropExt();
   P.queue = Math.max(0, P.queue - 1); P.hitDone = false; P.hand ^= 1; P.fightT = 3;
-  const e = nearestEnemy(2.8), dd = dummyD(); if (e) P.face = faceTo(P, e); else if (dd < 2.2) P.face = dummyAng();
-  // 连环冲拳里穿插：第 6 拳「标指」，贴身时「肘」
-  const n = P.combo + 1, near = e ? dist(P, e) : dd;
-  P.punchKind = (e || dd < 2.2) && n % 6 === 0 ? 'biu' : e && near < 0.93 && n % 2 === 0 ? 'elbow' : 'punch';
-  P.punchDur = P.punchKind === 'punch' ? (P.combo >= 2 ? 0.19 : PD) : 0.36; P.punchT = P.punchDur;
-  const clip = P.punchKind === 'punch' ? (P.hand ? 'punchR' : 'punchL') : 'heavy';          // 动捕：拳击直拳 / 重拳
-  playOne(P, clip, { dur: P.punchDur, fadeIn: 0.04, fadeOut: 0.08 }); P.hitFrac = hitFrac(clip);
-  if (P.hand || P.punchKind !== 'punch') sfx.whoosh();
+  const e = nearestEnemy(2.8), dd = dummyD(); if (e) P.face = faceTo(P, e); else if (dd < 2.2) P.face = dummyAng();   // 自动锁敌：出手就转向最近的敌人
+  let heavy = false, dur;
+  if (P.flurryN > 0) { P.flurryN--; dur = 0.13; }                          // 技能 2【连环拳】：0.13 s 一拳
+  else { if (P.chainT <= 0) P.chain = 0; P.chain = P.chain % 4 + 1; heavy = P.chain === 4; dur = heavy ? 0.42 : P.chain === 3 ? 0.2 : PD; }
+  P.punchKind = heavy ? 'biu' : 'punch'; P.punchDur = dur; P.punchT = dur; P.chainT = dur + 0.55;
+  const clip = heavy ? 'heavy' : (P.hand ? 'punchR' : 'punchL');           // 动捕：拳击直拳 / 重拳
+  playOne(P, clip, { dur, fadeIn: 0.04, fadeOut: 0.08 }); P.hitFrac = hitFrac(clip);
+  if (P.hand || heavy) sfx.whoosh();
 }
 function punchLand() {
   const fx = Math.sin(P.face), fz = Math.cos(P.face), kind = P.punchKind;
   for (const e of enemies) {
     if (!hittable(e)) continue;
     const dx = e.g.position.x - P.g.position.x, dz = e.g.position.z - P.g.position.z, d = Math.hypot(dx, dz);
-    if (d < 1.4 && (dx * fx + dz * fz) / (d || 1) > 0.3) { hitEnemy(e, kind === 'punch' ? 1 : 2, kind); return; }
+    if (d < 1.4 && (dx * fx + dz * fz) / (d || 1) > 0.3) { hitEnemy(e, kind === 'punch' ? 1 : 3, kind); return; }
   }
   hitDummy(kind);
 }
-// —— 腿法：正撑脚 → 连按第二下侧撑脚；对方踉跄/倒地时自动变低扫 ——
-function doKick() {
-  if (!started || frozen || P.state !== 'free' || P.stun > 0) return;
-  if (P.kickT > 0 || P.punchT > 0) { P.kickQ = true; return; }
-  startKick();
+// —— 技能 1【踢】：点一下 = 前蹬；按住 0.3 s = 回旋踢（伤害高、踢得远）；对倒地的人自动变补踢 ——
+function kickDown() { if (!started || frozen || CD.s1 > 0) return; P.kHold = true; P.kHoldT = 0; }
+function kickUp() { if (!P || !P.kHold) return; P.kHold = false; doKick(false); }
+function doKick(round = false) {
+  if (!started || frozen || P.state !== 'free' || P.stun > 0 || CD.s1 > 0 || P.dodgeT > 0) return false;
+  setCd('s1', round ? 3.2 : 2.2);
+  const ty = round ? 'side' : 'front';
+  if (P.kickT > 0 || P.punchT > 0) { P.kickQ = ty; return true; }
+  startKick(ty); return true;
 }
-function startKick() {
+function startKick(ty) {
   if (holding) dropExt();
-  P.kickQ = false; P.queue = 0; P.charging = false; P.fightT = 3;
+  P.kickQ = null; P.queue = 0; P.flurry = false; P.flurryN = 0; P.fightT = 3; P.chainT = 0;
   let e = nearestEnemy(2.6), g = null, gd = 1.9;
   for (const x of enemies) if (grounded(x) && dist(P, x) < gd) { gd = dist(P, x); g = x; }
-  let ty = P.kickChainT > 0 && P.lastKick === 'front' ? 'side' : 'front';
-  if (e && (e.state === 'stagger' || e.state === 'stun')) ty = 'low';
-  else if (g && (!e || gd < dist(P, e))) { ty = 'low'; e = g; }
+  if (g && (!e || gd < dist(P, e))) { ty = 'low'; e = g; }
   if (e) P.face = faceTo(P, e); else if (dummyD() < 2.4) P.face = dummyAng();
-  P.kickType = ty; P.lastKick = ty; P.kickDur = ty === 'side' ? 0.6 : ty === 'low' ? 0.58 : 0.5; P.kickT = P.kickDur; P.kickHit = false;
-  const clip = { front: 'kickF', side: 'kickS', low: 'kickR' }[ty];                          // 动捕：空手道前踢 / 侧踢 / 回旋踢
+  P.kickType = ty; P.lastKick = ty; P.kickDur = ty === 'front' ? 0.5 : 0.6; P.kickT = P.kickDur; P.kickHit = false;
+  const clip = { front: 'kickF', side: 'kickR', low: 'kickR' }[ty];                          // 动捕：空手道前踢 / 回旋踢
   playOne(P, clip, { dur: P.kickDur, fadeIn: 0.05, fadeOut: 0.12 }); P.kickFrac = hitFrac(clip);
   sfx.whoosh();
 }
-const KICK_NAME = { front: '正撑脚', side: '侧撑脚', low: '低扫' };
+const KICK_NAME = { front: '前蹬', side: '回旋踢', low: '补踢' };
 function kickLand() {
   const ty = P.kickType, fx = Math.sin(P.face), fz = Math.cos(P.face), reach = ty === 'side' ? 1.8 : 1.65;
   for (const e of enemies) {
@@ -929,7 +952,10 @@ function hitEnemy(e, dmg, kind) {
   const dx = e.g.position.x - P.g.position.x, dz = e.g.position.z - P.g.position.z, d = Math.hypot(dx, dz) || 1, nx = dx / d, nz = dz / d;
   const isKick = kind === 'front' || kind === 'side' || kind === 'low', down = grounded(e);
   // 格挡：约 20% 概率举手架住（每秒最多判一次），之后的拳脚全被弹开，要先拍手破防
-  if (e.state === 'fight' && !e.noBlock && e.blockCd <= 0) { e.blockCd = 0.9; if (Math.random() < 0.2) { e.state = 'block'; e.t = 0; floatText(e.g.position, e.headH + 0.15, '格挡！先【拍手】破防'); } }
+  if (e.state === 'fight' && !e.noBlock && e.blockCd <= 0) { e.blockCd = 0.9; if (Math.random() < 0.2) { e.state = 'block'; e.t = 0; floatText(e.g.position, e.headH + 0.15, '格挡！用【踢】或重击破防'); } }
+  if (e.state === 'block' && (isKick || kind === 'biu')) {                                  // v6：踢和第 4 段重击能破防
+    e.state = 'stagger'; e.t = 0; e.lean = 0.5; sfx.clap(); P.counterT = Math.max(P.counterT, 2.5); floatText(e.g.position, e.headH + 0.3, '破防！');
+  }
   if (e.state === 'block') {
     sparks(e.g.position.x - nx * 0.3, e.sh - 0.02, e.g.position.z - nz * 0.3); sfx.block(); addShake(0.06); hitstop = 0.035;
     P.knock.set(-nx * 3.6, 0, -nz * 3.6); e.flash = 0.05; P.comboT = Math.max(P.comboT, 1.2);
@@ -939,7 +965,7 @@ function hitEnemy(e, dmg, kind) {
   e.hp -= dmg;
   if (e.finisher && kind !== e.finisher) e.hp = Math.max(e.hp, 1);
   if (e.needParry && P.parries < 1) e.hp = Math.max(e.hp, 6);
-  const push = { punch: 1.5, biu: 2.2, elbow: 1.0, front: 4.2, side: 7.5, low: 0.6 }[kind];
+  const push = { punch: 1.5, biu: 3.4, elbow: 1.0, front: 4.2, side: 7.5, low: 0.6 }[kind];
   e.knock.x += nx * push; e.knock.z += nz * push; e.hitT = 0.3; e.flash = 0.07; e.twist = (P.hand ? 1 : -1) * 0.25;
   let fy = e.sh - 0.05 + rand(-0.08, 0.1);
   if (kind === 'punch') e.lean = Math.min(e.lean + 0.28, 0.7);                              // 打头/胸：后仰
@@ -953,14 +979,18 @@ function hitEnemy(e, dmg, kind) {
   }
   P.combo++; P.comboT = 1.6; showCombo();
   hitFx(e.g.position.x - nx * 0.22, fy, e.g.position.z - nz * 0.22);
+  { const hx = e.g.position.x - nx * 0.22, hz = e.g.position.z - nz * 0.22, heavy = isKick || kind !== 'punch';              // v5：冲击波环 + 漫画字 + 速度线
+    ringFx(hx, fy, hz, heavy ? 0.85 : 0.45, heavy ? 0xffe27a : 0xfff6d8, heavy ? 0.26 : 0.18);
+    if (heavy || P.combo % 4 === 1) bamText(hx, fy + 0.25, hz, kind === 'side' || e.hp <= 0);
+    if (kind === 'side' || e.hp <= 0) speedLines(); }
   if (isKick) { sfx.kick(); addShake(kind === 'side' ? 0.16 : 0.09); hitstop = kind === 'side' ? 0.09 : 0.055; floatText(e.g.position, e.headH + 0.1, KICK_NAME[kind], 'small'); }
-  else { sfx.punch(P.combo); addShake(x2 ? 0.07 : 0.04); hitstop = P.combo === 1 ? 0.07 : kind === 'punch' ? 0.028 : 0.06; if (kind !== 'punch') floatText(e.g.position, e.headH + 0.1, kind === 'biu' ? '标指' : '肘击', 'small'); }
+  else { sfx.punch(P.combo); addShake(x2 ? 0.07 : 0.04); hitstop = P.combo === 1 ? 0.07 : kind === 'punch' ? 0.028 : 0.06; if (kind !== 'punch') floatText(e.g.position, e.headH + 0.1, '重击', 'small'); }
   if (x2 && P.combo % 3 === 0) floatText(e.g.position, e.headH + 0.1, '×2', 'small');
   if (e.hp <= 0) { if (down) { e.ko = true; e.state = 'down'; e.t = 0; if (attacker === e) attacker = null; if (markTarget === e.g) setMark(null); } else knockOut(e, nx, nz); return; }
   if (e.state !== 'kneel' && !down && --e.poise <= 0) tryWindup(e);
 }
 function knockOut(e, nx, nz) {
-  e.ko = true; e.state = 'ko'; e.t = 0; e.knock.set(nx * 2.5, 0, nz * 2.5); playOne(e, 'fall', { dur: 0.95, hold: true, fadeIn: 0.1 });   // 动捕：仰面摔倒
+  e.ko = true; e.state = 'ko'; e.t = 0; e.knock.set(nx * 4.2, 0, nz * 4.2); e.spinDir = Math.random() < 0.5 ? 1 : -1; playOne(e, 'fall', { dur: 0.95, hold: true, fadeIn: 0.1 });   // 动捕：仰面摔倒
   if (attacker === e) attacker = null;
   if (markTarget === e.g) setMark(null);
   e.sayT = 0; if (e.tag) e.tag.say.textContent = '';
@@ -972,30 +1002,48 @@ function tryWindup(e) {
   { const cl = e.atk === 'push' ? 'push' : 'swing'; playOne(e, cl, { ts: ANIM.meta[cl].hit / (e.wt + 0.12), states: ['windup', 'strike'], fadeIn: 0.12 }); }   // 动捕：推 / 抡拳，命中帧对到判定时刻
   e.poise = Math.round(rand(9, 13)); sfx.warn();
 }
-function doParry() {
-  if (!started || frozen || P.state !== 'free' || P.pakCd > 0 || P.stun > 0) return;
+// —— 【闪避】：向摇杆方向滑步（不推摇杆就向后撤），0.42 s 无敌；对方出手前摇时闪 = 完美闪避，对方露破绽、伤害 ×2 ——
+function doDodge() {
+  if (!started || frozen || P.state !== 'free' || P.stun > 0 || CD.dodge > 0) return false;
   if (holding) dropExt();
-  P.pakT = 0.28; P.fightT = 3;
-  let e = attacker && (attacker.state === 'windup' || (attacker.state === 'strike' && !attacker.struck)) && dist(P, attacker) < 2.8 ? attacker : null, guard = false;
-  if (!e) for (const x of enemies) if (x.active && !x.ko && x.state === 'block' && dist(P, x) < 2.4) { e = x; guard = true; break; }   // 拍开格挡的手
-  if (!e) { if (pakDummy()) return; P.pakCd = 0.45; sfx.whoosh(); return; }
-  if (attacker === e) attacker = null; e.state = 'stagger'; e.t = 0; e.lean = 0.55; P.face = faceTo(P, e);
-  P.counterT = 3.5; P.parries++; slow(0.22, 0.32); sfx.clap(); addShake(0.1);
-  const m = _v1.copy(e.g.position).lerp(P.g.position, 0.45); hitFx(m.x, P.sh, m.z);
-  floatText(e.g.position, e.headH + 0.15, guard ? '破防！' : '拍手！破绽！'); showCombo();
+  setCd('dodge', 1.1);
+  const pp = P.g.position;
+  let ix = joy.x + (keys.d ? 1 : 0) - (keys.a ? 1 : 0), iy = joy.y + (keys.w ? 1 : 0) - (keys.s ? 1 : 0), dx, dz; const l = Math.hypot(ix, iy);
+  if (l > 0.25) { const fx = Math.sin(yaw), fz = Math.cos(yaw); dx = (fx * iy - fz * ix) / l; dz = (fz * iy + fx * ix) / l; }
+  else { dx = -Math.sin(P.face); dz = -Math.cos(P.face); }
+  P.dodgeT = 0.3; P.dodgeV.set(dx * 7.2, 0, dz * 7.2); P.inv = 0.42; P.dodgeBack = !(l > 0.25);
+  P.punchT = 0; P.kickT = 0; P.queue = 0; P.kickQ = null; P.flurry = false; P.flurryN = 0; P.kHold = false; P.chainT = 0; stopOne(P); P.fightT = Math.max(P.fightT, 1.5);
+  if (l > 0.25 && !nearestEnemy(3.2)) P.face = Math.atan2(dx, dz);
+  sfx.whoosh(); dustBurst(pp.x, 0.05, pp.z, 6, 1.4);
+  const e = attacker && (attacker.state === 'windup' || (attacker.state === 'strike' && !attacker.struck)) && dist(P, attacker) < 3 ? attacker : null;
+  if (e) {
+    attacker = null; e.state = 'stagger'; e.t = 0; e.lean = 0.55;
+    P.counterT = 3.5; P.parries++; slow(0.25, 0.4); sfx.clap(); addShake(0.08); speedLines(0.4);
+    floatText(pp, P.headH + 0.2, '完美闪避！破绽！'); showCombo();
+  } else pakDummy();
+  return true;
 }
 function hurtPlayer(e) {
+  if (P.inv > 0) { floatText(P.g.position, P.headH + 0.1, '闪！', 'small'); return; }                    // 闪避无敌帧
   const a = faceTo(e, P), push = e.atk === 'push', kn = push ? 9 : 5.5;                // 推：伤害小但推得远；挥拳：疼
   P.hp = Math.max(10, P.hp - (push ? 6 : 12)); P.hurtT = 2; P.knock.set(Math.sin(a) * kn, 0, Math.cos(a) * kn); P.stun = push ? 0.3 : 0.38; P.lean = push ? 0.25 : 0.4;
-  P.combo = 0; P.queue = 0; P.charging = false; P.kickT = 0; P.kickQ = false; comboEl.classList.remove('on'); stopOne(P);
+  P.combo = 0; P.queue = 0; P.charging = false; P.kickT = 0; P.kickQ = null; P.flurry = false; P.flurryN = 0; P.kHold = false; P.chainT = 0; comboEl.classList.remove('on'); stopOne(P);
   sfx.thump(); addShake(push ? 0.18 : 0.25); floatText(P.g.position, P.headH + 0.1, push ? '被推开！' : '哎哟！', 'small');
 }
-// —— 寸劲 ——
+// —— 技能 2【连环拳】：1 秒内 7 下快拳，最后接一记寸劲把人打飞 ——
+function doFlurry() {
+  if (!started || frozen || P.state !== 'free' || P.stun > 0 || CD.s2 > 0 || P.dodgeT > 0) return false;
+  if (holding) dropExt();
+  setCd('s2', 6); P.flurry = true; P.flurryN = 7; P.flurryUsed = (P.flurryUsed || 0) + 1; P.fightT = 3; P.kickQ = null; P.queue = 0;
+  floatText(P.g.position, P.headH + 0.1, '连环拳！', 'small');
+  return true;
+}
+// —— 寸劲（连环拳的收尾）——
 function doCun() {
   if (P.state !== 'free' || P.stun > 0) return;
   const e = nearestEnemy(2.4);
   P.combo = 0; comboEl.classList.remove('on');
-  if (!e) { P.queue = 1; return; }
+  if (!e) { P.chain = 3; P.chainT = 1; P.queue = 1; return; }                 // 没有敌人（打木人桩）：收尾换成一记重击
   P.state = 'cun'; P.cunT = 0; P.cunE = e; P.cunHit = false; P.face = faceTo(P, e); P.fightT = 3;
   playOne(P, 'heavy', { ts: ANIM.meta.heavy.hit / 0.14, fadeIn: 0.04 });
 }
@@ -1013,6 +1061,7 @@ function updateCun(dt) {
       e.state = 'fly'; e.t = 0; e.from = e.g.position.clone(); e.flyTo = fin ? e.cunTarget : null; e.flyV = new V3(nx * 13, 0, nz * 13); e.flyD = 0; e.lean = 0.5; e.flash = 0.1;
       if (fin) { e.ko = true; if (markTarget === e.g) setMark(null); }
       slow(0.18, 0.3); orbit(0.5); camZoom = 1; addShake(0.5); hitstop = 0.08; sfx.cun(); bigText('寸劲！');
+      ringFx(e.g.position.x - nx * 0.2, e.sh - 0.1, e.g.position.z - nz * 0.2, 1.5, 0xffd84a, 0.4); bamText(e.g.position.x, e.sh + 0.3, e.g.position.z, true, 'BAM!!'); speedLines(0.5);
       hitFx(e.g.position.x - nx * 0.2, e.sh - 0.1, e.g.position.z - nz * 0.2); dustBurst(e.g.position.x, 0.05, e.g.position.z, 6, 1.5);
     }
   }
@@ -1020,12 +1069,13 @@ function updateCun(dt) {
 }
 // —— 过肩摔 ——
 function doGrab() {
-  if (!started || frozen || P.state !== 'free' || P.stun > 0) return;
+  if (!started || frozen || P.state !== 'free' || P.stun > 0 || CD.s3 > 0 || P.dodgeT > 0) return;
   const e = nearestEnemy(1.9);
-  if (!e) { floatText(P.g.position, P.headH, '抓了个空', 'small'); sfx.whoosh(); return; }
+  if (!e) { floatText(P.g.position, P.headH, '要贴近才能摔', 'small'); return; }
   if (e.finisher === 'throw' && e.hp > e.maxHp * 0.4) { floatText(e.g.position, e.headH + 0.1, '他还有劲，先打几拳！', 'small'); return; }
   if (holding) dropExt();
   if (attacker === e) attacker = null;
+  setCd('s3', 8); P.flurry = false; P.flurryN = 0; P.kickQ = null; P.kHold = false;
   P.state = 'throw'; P.throwT = 0; P.throwE = e; P.punchT = 0; P.queue = 0; P.charging = false; P.fightT = 3;
   e.state = 'held'; e.sayT = 0; if (e.tag) e.tag.say.textContent = '';
   if (markTarget === e.g) setMark(null);
@@ -1128,14 +1178,22 @@ function updatePlayer(dt) {
   P.comboT -= dt; if (P.comboT <= 0 && P.combo > 0 && !P.charging) { P.combo = 0; comboEl.classList.remove('on'); }
   if (P.counterT > 0) { P.counterT -= dt; if (P.counterT <= 0) comboEl.classList.remove('x2'); }
   P.pakCd -= dt; P.pakT -= dt; P.fightT -= dt; P.hurtT -= dt; P.stun -= dt; P.kickChainT -= dt; P.lean *= Math.exp(-6 * dt);
+  P.chainT -= dt; P.inv -= dt; for (const k in CD) CD[k] = Math.max(0, CD[k] - dt);
+  if (P.kHold) { P.kHoldT += dt; if (P.kHoldT >= 0.3) { P.kHold = false; doKick(true); } }             // 长按【踢】→ 回旋踢
+  P.lock = nearestEnemy(5.5);                                                                        // 自动锁定最近的敌人（脚下红圈）
   if (P.hurtT <= 0 && P.hp < 100) P.hp = Math.min(100, P.hp + 9 * dt);
   if (P.held) P.heldT += dt;
   const tgt = nearestEnemy(3.2); P.tgt = tgt; if (tgt) P.fightT = Math.max(P.fightT, 0.5);
   let mx = 0, mz = 0, moving = 0;
   const free = P.state === 'free' && started && P.stun <= 0;
-  if (free) {
-    if (P.kickT <= 0 && P.punchT <= 0 && P.kickQ) startKick();
-    if (P.kickT <= 0 && P.punchT <= 0 && (P.queue > 0 || (P.held && !P.charging))) startPunch();
+  if (free && P.dodgeT > 0) {                                           // 闪避滑步中：只按闪避方向走
+    P.dodgeT -= dt; mx = P.dodgeV.x; mz = P.dodgeV.z; moving = 1;
+    if (tgt) P.face = lerpAngle(P.face, faceTo(P, tgt), 1 - Math.exp(-14 * dt));
+    if (Math.random() < dt * 40) puff(0xfff4e2, pp.x, 0.12, pp.z, rand(-0.3, 0.3), rand(0.2, 0.6), rand(-0.3, 0.3), 0.3, 0.12, 0.42, 0.5);
+  } else if (free) {
+    if (P.kickT <= 0 && P.punchT <= 0 && P.kickQ) startKick(P.kickQ);
+    if (P.flurry && P.flurryN <= 0 && P.punchT <= 0) { P.flurry = false; doCun(); }                  // 连环拳打完 → 寸劲收尾
+    if (P.state === 'free' && P.kickT <= 0 && P.punchT <= 0 && (P.queue > 0 || P.held || P.flurryN > 0)) startPunch();
     const kicking = P.kickT > 0, busy = P.punchT > 0 || P.charging || P.pakT > 0 || kicking;
     const sp = kicking ? 0.2 : spraying ? 1.4 : busy ? 0.9 : 3.3;
     mx = (fx * iy + rx * ix) * sp; mz = (fz * iy + rz * ix) * sp; moving = l * sp / 3.3;
@@ -1181,6 +1239,7 @@ function updatePlayer(dt) {
   if (P.pakT > 0) { const p = 1 - P.pakT / 0.28; setIK(L_, 0.24 - 0.4 * Math.min(p * 2.2, 1), sh, R * 0.85, 1, 0.9); P.twist = -0.2 * Math.sin(p * Math.PI); }
   if (P.charging) { setIK(R_, rand(-0.006, 0.006), sh - 0.08, R * 0.78, 1, 0.5); setIK(L_, 0.06, sh - 0.12, R * 0.5, 1, 0.5); P.bend = 0.05; }
   if (P.state === 'cun') { L_.tw = 0; R_.tw = 0; P.bend = P.cunHit ? 0.15 : 0.03; }
+  if (P.dodgeT > 0) { L_.tw = 0; R_.tw = 0; P.bend = P.dodgeBack ? -0.12 : 0.34; }                    // 滑步：身体压低前冲 / 后撤时略后仰
   if (P.state === 'throw') {
     const e = P.throwE, t = clamp(P.throwT / P.throwDur, 0, 1);
     wl(P, _v1.set(e.g.position.x, e.g.position.y + e.rig.position.y, e.g.position.z), _v2);
@@ -1198,7 +1257,7 @@ function updatePlayer(dt) {
 function updateEnemy(e, dt) {
   if (!e.visible) return;
   const ep = e.g.position; e.t += dt;
-  if (e.flash > 0) { e.flash -= dt; const v = e.flash > 0 ? 0.16 : 0; for (const m of e.mats) m.emissive.setScalar(v); }
+  if (e.flash > 0) { e.flash -= dt; const v = e.flash > 0 ? 0.16 : 0; for (const m of e.mats) m.emissive.copy(m.userData.em).addScalar(v); }
   e.hitT -= dt; e.blockCd -= dt; e.twist *= Math.exp(-10 * dt);
   if (e.state !== 'kneel') e.kneel *= Math.exp(-9 * dt);
   const d = dist(P, e), toP = faceTo(e, P), sh = e.sh, R = e.reach;
@@ -1270,13 +1329,15 @@ function updateEnemy(e, dt) {
       if (e.flyTo) {
         const k = Math.min(e.t / 0.5, 1); ep.lerpVectors(e.from, e.flyTo, k); ep.y = lerp(0, e.flyTo.y - 0.2, k) + Math.sin(k * Math.PI) * 0.55;
         e.rig.rotation.x = -1.57 * ease(k); e.rig.position.y = lerp(e.PIV, 0.25, k); e.face = lerpAngle(e.face, -Math.PI / 2, k);
+        e.yawOff = k < 1 ? Math.PI * 2 * ease(k) : 0;                                   // v5：旋转着飞出去
         if (k >= 1) { e.state = 'rest'; e.t = 0; layDown(e); ep.y = e.flyTo.y - 0.05; addShake(0.6); sfx.slam(); sfx.clatter(); dustBurst(ep.x, 0.5, ep.z, 12, 2.5); }
       } else {
         const sp = e.flyV.length(), hit = moveBody(ep, e.flyV.x * dt, e.flyV.z * dt, 0.32); e.flyD += sp * dt;
         e.flyV.multiplyScalar(Math.exp(-3.2 * dt));
         const k = clamp(e.flyD / 3.4, 0, 1); ep.y = Math.sin(k * Math.PI) * 0.3; e.rig.rotation.x = -1.2 * k; e.rig.position.y = lerp(e.PIV, 0.45, k);
+        e.yawOff = Math.PI * 4 * ease(k);
         if (hit || e.flyD >= 3.5 || sp < 1.2) {
-          ep.y = 0; e.t = 0; layDown(e); addShake(hit ? 0.6 : 0.35); sfx.slam(); dustBurst(ep.x, hit ? 0.9 : 0.05, ep.z, hit ? 14 : 8, 2.5);
+          ep.y = 0; e.t = 0; e.yawOff = 0; layDown(e); addShake(hit ? 0.6 : 0.35); sfx.slam(); dustBurst(ep.x, hit ? 0.9 : 0.05, ep.z, hit ? 14 : 8, 2.5);
           if (e.hp <= 0) { e.ko = true; e.state = 'down'; if (markTarget === e.g) setMark(null); } else e.state = 'slump';
         }
       }
@@ -1294,10 +1355,11 @@ function updateEnemy(e, dt) {
     }
     case 'ko': {                                                    // 软倒：膝弯 → 侧倒
       slide(); e.lean *= Math.exp(-6 * dt); e.bend *= Math.exp(-6 * dt);
-      if (e.t > 0.8) { e.state = 'down'; e.t = 0; sfx.thump(); addShake(0.15); dustBurst(ep.x, 0.05, ep.z, 6, 1.6); }
+      e.yawOff = e.spinDir * Math.PI * 2 * ease(Math.min(e.t / 0.7, 1));                 // v5：被打飞时转着圈倒下
+      if (e.t > 0.8) { e.yawOff = 0; e.state = 'down'; e.t = 0; sfx.thump(); addShake(0.15); dustBurst(ep.x, 0.05, ep.z, 6, 1.6); }
       break;
     }
-    case 'down': if (e.t > 2.2) { e.state = 'fade'; e.t = 0; for (const m of e.mats) m.transparent = true; } break;
+    case 'down': if (e.t > 2.2) { e.state = 'fade'; e.t = 0; for (const m of e.mats) m.transparent = true; for (const o of e.toon.outlines) o.visible = false; } break;
     case 'fade': { const o = Math.max(1 - e.t / 0.8, 0); for (const m of e.mats) m.opacity = o; if (o <= 0) { e.state = 'gone'; e.visible = false; e.g.visible = false; } break; }
   }
   if (e.state === 'held' || e.state === 'bed' || e.state === 'rest' || e.state === 'down' || e.state === 'slump') { e.lean = 0; e.bend = 0; }
@@ -1319,7 +1381,8 @@ function buildCast() {
   P.g.position.set(-4.4, 0, 3.0); P.face = -Math.PI / 2;
   Object.assign(P, { hp: 100, combo: 0, comboT: 0, counterT: 0, parries: 0, held: false, heldT: 0, charging: false, queue: 0, punchT: 0, hitDone: true, hand: 0,
     pakT: 0, pakCd: 0, fightT: 0, hurtT: 0, stun: 0, state: 'free', tgt: null,
-    punchKind: 'punch', punchDur: PD, kickT: 0, kickDur: 0.36, kickType: 'front', lastKick: '', kickChainT: 0, kickQ: false, kickHit: true, hitFrac: 0.5, kickFrac: 0.5, shift0: new V3(), shift1: new V3() });
+    punchKind: 'punch', punchDur: PD, kickT: 0, kickDur: 0.36, kickType: 'front', lastKick: '', kickChainT: 0, kickQ: null, kickHit: true, hitFrac: 0.5, kickFrac: 0.5, shift0: new V3(), shift1: new V3(),
+    chain: 0, chainT: 0, flurry: false, flurryN: 0, flurryUsed: 0, kHold: false, kHoldT: 0, dodgeT: 0, dodgeV: new V3(), dodgeBack: false, inv: 0, lock: null });
 
   e1 = makeEnemy({ kind: 'e1', name: '把医院当酒店的家属', hp: 30, finisher: 'cun', height: 1.7, atk: 'swing' });
   e1.g.position.set(-8, 0, 2.55); e1.face = 0; e1.cunTarget = CHAIR_HIT; e1.gesture = 'scold';
@@ -1358,7 +1421,7 @@ function buildCast() {
   add(new THREE.CylinderGeometry(0.075, 0.075, 0.42, 14), M.red, 0, 0.21, 0); add(new THREE.SphereGeometry(0.075, 12, 8), M.red, 0, 0.42, 0);
   add(new THREE.CylinderGeometry(0.025, 0.03, 0.08, 8), M.metal, 0, 0.52, 0); add(new THREE.BoxGeometry(0.03, 0.025, 0.14), M.black, 0, 0.57, 0.04);
   add(new THREE.CylinderGeometry(0.012, 0.012, 0.3, 6), M.black, 0.05, 0.42, 0.08, 0.5); add(new THREE.BoxGeometry(0.1, 0.12, 0.005), M.paper, 0, 0.24, 0.074);
-  ext.position.copy(EXT_POS); scene.add(ext);
+  ext.position.copy(EXT_POS); scene.add(ext); outlineGroup(ext, 0.004);
 }
 
 /* ============ 木人桩（护士站旁空地） ============ */
@@ -1384,8 +1447,8 @@ function buildDummy() {
     for (let r = 4; r < 64; r += rand(3, 6)) { x.strokeStyle = `rgba(60,32,14,${rand(0.25, 0.55)})`; x.lineWidth = rand(0.8, 2); x.beginPath(); x.ellipse(60, 66, r, r * 0.94, 0.3, 0, 7); x.stroke(); }
     x.strokeStyle = 'rgba(40,20,8,.6)'; x.lineWidth = 1.2; x.beginPath(); x.moveTo(60, 66); x.lineTo(104, 40); x.stroke();
   });
-  const wood = new THREE.MeshStandardMaterial({ color: 0xf2e2d0, roughness: 0.5, map: grain }), dark = std(0x3a2314, 0.6);
-  const endMat = new THREE.MeshStandardMaterial({ color: 0xe8d6c2, roughness: 0.6, map: rings }), hole = std(0x1c0f07, 0.9);
+  const wood = toonFrom({ color: 0xf2e2d0, roughness: 0.5, map: grain }), dark = std(0x3a2314, 0.6);
+  const endMat = toonFrom({ color: 0xe8d6c2, roughness: 0.6, map: rings }), hole = std(0x1c0f07, 0.9);
   const add = (par, geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; par.add(m); return m; };
   add(g, new THREE.BoxGeometry(0.86, 0.07, 0.62), dark, 0, 0.035, -0.04);                               // 底座
   for (const sx of [-0.36, 0.36]) add(g, new THREE.BoxGeometry(0.075, 1.5, 0.075), dark, sx, 0.8, -0.2);   // 后架两根立柱 + 两道横梁
@@ -1420,6 +1483,7 @@ function buildDummy() {
     const knee = new THREE.Group(); knee.position.set(0, 0, 0.35); knee.rotation.x = 0.95; leg.add(knee); add(knee, new THREE.SphereGeometry(0.04, 10, 8), wood, 0, 0, 0);
     const g2 = new THREE.CylinderGeometry(0.03, 0.036, 0.4, 10); g2.rotateX(Math.PI / 2); g2.translate(0, 0, 0.2); add(knee, g2, wood, 0, 0, 0); }
   COL.push([DUMMY.x - 0.2, DUMMY.z - 0.2, DUMMY.x + 0.2, DUMMY.z + 0.2]);
+  outlineGroup(g, 0.0045);
   dummy = { g, body, arms, leg, wob: 0, wobV: 0, punches: 0, kicks: 0, paks: 0, sw: null, teach: false, swCd: 3, tag: makeTag('🪵 木人桩') };
 }
 // 拳/脚打到木人桩：桩手乱晃 + 「笃笃」
@@ -1432,8 +1496,9 @@ function hitDummy(kind) {
   for (const a of dummy.arms) a.v += rand(5, 10) * (Math.random() < 0.5 ? -1 : 1) * (isKick ? 1.5 : 1);
   dummy.wobV += isKick ? (kind === 'side' ? 4.5 : 3) : 1.1;
   if (isKick) { dummy.kicks++; sfx.wood(0); sfx.kick(); addShake(0.08); hitstop = 0.05; floatText(dummy.g.position, 1.7, KICK_NAME[kind], 'small'); }
-  else { dummy.punches++; sfx.wood(dummy.punches); addShake(0.03); hitstop = kind === 'punch' ? 0.02 : 0.05; if (kind !== 'punch') floatText(dummy.g.position, 1.7, kind === 'biu' ? '标指' : '肘击', 'small'); }
-  hitFx(DUMMY.x - nx * 0.3, y, DUMMY.z - nz * 0.3);
+  else { dummy.punches++; sfx.wood(dummy.punches); addShake(0.03); hitstop = kind === 'punch' ? 0.02 : 0.05; if (kind !== 'punch') floatText(dummy.g.position, 1.7, '重击', 'small'); }
+  hitFx(DUMMY.x - nx * 0.3, y, DUMMY.z - nz * 0.3); ringFx(DUMMY.x - nx * 0.3, y, DUMMY.z - nz * 0.3, isKick ? 0.7 : 0.38, 0xfff1b8, isKick ? 0.24 : 0.16);
+  if (isKick) bamText(DUMMY.x, y + 0.3, DUMMY.z, false, '笃！');
   P.combo++; P.comboT = 1.6; showCombo();
   return true;
 }
@@ -1442,7 +1507,7 @@ function pakDummy() {
   if (!dummy.sw || dummy.sw.t > 1.5 || dummyD() > 2.5) return false;
   dummy.sw = null; dummy.paks++; dummy.swCd = rand(3.5, 6); dummy.arms[0].yt = 0.25; dummy.arms[0].v += 14; dummy.wobV += 1.5;
   P.face = dummyAng(); sfx.clap(); sfx.wood(1); addShake(0.08); slow(0.3, 0.2);
-  hitFx(lerp(P.g.position.x, DUMMY.x, 0.6), P.sh, lerp(P.g.position.z, DUMMY.z, 0.6)); floatText(dummy.g.position, 1.75, '拍手！');
+  hitFx(lerp(P.g.position.x, DUMMY.x, 0.6), P.sh, lerp(P.g.position.z, DUMMY.z, 0.6)); floatText(dummy.g.position, 1.75, '闪开了！');
   return true;
 }
 function updateDummy(dt) {
@@ -1464,12 +1529,23 @@ function updateDummy(dt) {
 const marker = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.2, 4), new THREE.MeshBasicMaterial({ color: 0xffd23a, toneMapped: false }));
 marker.rotation.x = Math.PI; marker.visible = false; scene.add(marker);
 let markTarget = null, markH = 2.3;
+// v6：自动锁定的敌人脚下一个转动的红圈
+const lockRing = new THREE.Mesh(new THREE.RingGeometry(0.4, 0.5, 40, 1, 0, Math.PI * 1.7), new THREE.MeshBasicMaterial({ color: 0xff5c7c, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false }));
+lockRing.rotation.x = -Math.PI / 2; lockRing.visible = false; lockRing.renderOrder = 3; scene.add(lockRing);
 function setMark(obj, h = 2.3) { markTarget = obj; markH = h; }
 
 /* ============ 相机：越肩第三人称 + 射线防穿墙 ============ */
 const camHead = new V3(), cine = { pos: new V3(), look: new V3(), t: 0 }, ray = new THREE.Raycaster(), _o = new V3(), _n = new V3(), _lk = new V3();
 let camLen = 3;
+const _rd = new V3();
+function updateRim() {                              // 用上一帧的镜头位置算「镜头对面」
+  const pp = P.g.position; _rd.set(pp.x - camera.position.x, 0, pp.z - camera.position.z);
+  if (_rd.lengthSq() < 1e-4) _rd.set(0, 0, 1); _rd.normalize();
+  rim.position.set(pp.x + _rd.x * 1.25 - _rd.z * 0.55, 2.25, pp.z + _rd.z * 1.25 + _rd.x * 0.55);
+  rim.target.position.set(pp.x, 1.3, pp.z); rim.intensity = 0;                                   // v5：卡通渲染不用轮廓光，靠描边
+}
 function updateCamera(rdt) {
+  updateRim();
   const pp = P.g.position;
   if (forceYaw !== null) yaw = lerpAngle(yaw, forceYaw, 1 - Math.exp(-3 * rdt));
   else if (P.tgt && time - lastLook > 1.2 && lookId === null && started) yaw = lerpAngle(yaw, faceTo(P, P.tgt), 1 - Math.exp(-1.6 * rdt));
@@ -1501,7 +1577,7 @@ function updateCamera(rdt) {
   _lk.set(camHead.x + rx * 0.42 + fx * cp * 4, camHead.y + 0.14 - sp * 2.2, camHead.z + rz * 0.42 + fz * cp * 4);
   camera.lookAt(_lk);
   P.g.visible = camLen > 0.55;
-  sun.position.set(camHead.x + 0.5, 6.5, camHead.z + 0.3); sun.target.position.set(camHead.x, 0, camHead.z);
+  sun.position.set(camHead.x - 2.2, 6.2, camHead.z + 2.8); sun.target.position.set(camHead.x, 0, camHead.z);
 }
 
 /* ============ HUD ============ */
@@ -1510,7 +1586,7 @@ function drawMini() {
   const x = miniCtx, S = 9, pp = P.g.position, cy_ = Math.cos(yaw), sy_ = Math.sin(yaw);
   const tr = (wx, wz) => { const dx = wx - pp.x, dz = wz - pp.z; return [104 + (-dx * cy_ + dz * sy_) * S, 104 - (dx * sy_ + dz * cy_) * S]; };
   x.clearRect(0, 0, 208, 208); x.save(); x.beginPath(); x.arc(104, 104, 102, 0, 7); x.clip();
-  x.fillStyle = 'rgba(210,214,218,.82)';
+  x.fillStyle = 'rgba(236,200,176,.92)';
   for (const r of ROOMS) { x.beginPath(); [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]].forEach((p, i) => { const q = tr(p[0], p[1]); i ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1]); }); x.fill(); }
   if (markTarget) { let [mx, my] = tr(markTarget.position.x, markTarget.position.z); const dx = mx - 104, dy = my - 104, d = Math.hypot(dx, dy); if (d > 94) { mx = 104 + dx / d * 94; my = 104 + dy / d * 94; }
     x.fillStyle = '#ffc928'; x.beginPath(); x.arc(mx, my, 7, 0, 7); x.fill(); x.strokeStyle = '#000'; x.lineWidth = 2; x.stroke(); }
@@ -1539,19 +1615,25 @@ function updateHUD() {
     if (c.sayT <= 0 && t.say.textContent) t.say.textContent = '';
   }
   if (P.sayT <= 0 && subEl.innerHTML) subEl.innerHTML = '';
-  warnEl.style.display = (attacker && attacker.state === 'windup') || (dummy.sw && dummy.sw.t < 1.5 && dummyD() < 2.6) || enemies.some(e => e.state === 'block' && e.active && dist(P, e) < 2.4) ? 'block' : 'none';
+  warnEl.style.display = (attacker && attacker.state === 'windup') || (dummy.sw && dummy.sw.t < 1.5 && dummyD() < 2.6) ? 'block' : 'none';
   { // 木人桩名牌 + 【练功】提示
     const t = dummy.tag, near = dummyD() < 2.3 && !nearestEnemy(3.2); let show = false;
     if (started && camera.position.distanceTo(dummy.g.position) < 11) { const s = toScreen(_v1.set(DUMMY.x, 1.86, DUMMY.z)); if (s.ok && s.x > -60 && s.x < W + 60) { show = true; t.el.style.transform = `translate(${clamp(s.x, 70, W - 70)}px,${Math.max(s.y, 78)}px) translate(-50%,-100%)`; } }
     if (show !== t.shown) { t.shown = show; t.el.style.display = show ? 'flex' : 'none'; }
-    const txt = near ? '【练功】出拳 · 拍手 · 踢' : ''; if (t.say.textContent !== txt) t.say.textContent = txt;
+    const txt = near ? '【练功】普攻 · 技能 · 闪避' : ''; if (t.say.textContent !== txt) t.say.textContent = txt;
   }
-  const gold = P.combo >= 10;
-  bPunch.classList.toggle('gold', gold); bPunch.classList.toggle('charge', P.charging && P.heldT >= 0.4); bPunchT.textContent = gold ? '寸劲' : '出拳';
+  // v6：技能冷却圈 + 秒数；过肩摔贴近才亮；灭火器键只在用得上时出现
+  for (const el of [bS1, bS2, bS3, bDodge]) {
+    const v = CD[el._k], on = v > 0.04;
+    if (on !== el._on) { el._on = on; el.classList.toggle('cool', on); }
+    if (on) { el._cd.style.setProperty('--p', (v / CDM[el._k] * 100).toFixed(1) + '%'); const s = v >= 3 ? String(Math.ceil(v)) : v.toFixed(1); if (el._t.textContent !== s) el._t.textContent = s; }
+  }
+  const canThrow = CD.s3 <= 0 && P.state === 'free' && !!nearestEnemy(1.9);
+  bS3.classList.toggle('ready', canThrow); bS3.classList.toggle('dim', !canThrow && CD.s3 <= 0);
+  bS1.classList.toggle('charge', P.kHold && P.kHoldT > 0.1);
+  bAtk.dataset.n = P.chainT > 0 && P.chain ? P.chain : '';
   const nearExt = extAvailable && !holding && P.g.position.distanceTo(EXT_POS) < 1.8;
-  bUse.classList.toggle('dim', !(nearExt || holding)); bUseT.textContent = holding ? '使用' : '拿起';
-  const dNear = dummyD() < 2.3;
-  bGrab.classList.toggle('dim', !nearestEnemy(1.9)); bParry.classList.toggle('dim', !nearestEnemy(3.2) && !dNear); bKick.classList.toggle('dim', !nearestEnemy(2.6) && !dNear && !enemies.some(e => grounded(e) && dist(P, e) < 1.9));
+  bUse.classList.toggle('hide', !(extAvailable || holding)); bUse.classList.toggle('dim', !(nearExt || holding)); bUseT.textContent = holding ? '喷' : '拿起';
   hpFill.style.width = P.hp + '%';
   drawMini();
 }
@@ -1593,12 +1675,18 @@ function update(dt) {
     p.v.y += p.g * dt; p.v.multiplyScalar(1 - Math.min(2.8 * dt, 1)); p.s.position.addScaledVector(p.v, dt);
     const k = 1 - p.life / p.max; p.s.scale.setScalar(p.s0 + (p.s1 - p.s0) * Math.sqrt(k)); p.s.material.opacity = p.a * (1 - k) * Math.min(k * 8, 1);
   }
+  for (const r of rings) {
+    if (r.life <= 0) continue;
+    r.life -= dt; if (r.life <= 0) { r.m.visible = false; continue; }
+    const k = 1 - r.life / r.max; r.m.scale.setScalar(lerp(0.08, r.s1, Math.sqrt(k))); r.m.material.opacity = (1 - k) * 0.95; r.m.quaternion.copy(camera.quaternion);
+  }
   for (let i = debris.length - 1; i >= 0; i--) {
     const d = debris[i]; d.t += dt; d.v.y -= 12 * dt; d.m.position.addScaledVector(d.v, dt); d.m.rotation.x += 12 * dt; d.m.rotation.z += 8 * dt;
     if (d.m.position.y < 0.02 && d.v.y < 0) { d.m.position.y = 0.012; d.m.rotation.set(Math.PI / 2, 0, 0.5); debris.splice(i, 1); sfx.clatter(); }
   }
   if (e2 && cig.visible && e2.state === 'idle' && Math.random() < dt * 4) { wpos(e2.b.lHand, _v1); puff(0xd8d8d8, _v1.x, _v1.y + 0.08, _v1.z, rand(-0.05, 0.05), 0.35, rand(-0.05, 0.05), 1.6, 0.04, 0.3, 0.3); }
   marker.visible = !!markTarget && started;
+  { const e = P.lock; lockRing.visible = !!e && started; if (e) { lockRing.position.set(e.g.position.x, 0.03, e.g.position.z); lockRing.rotation.z = time * 2.2; lockRing.scale.setScalar(1 + Math.sin(time * 6) * 0.05); } }
   if (markTarget) { marker.position.set(markTarget.position.x, markH + Math.sin(time * 4) * 0.06, markTarget.position.z); marker.rotation.y = time * 2.5; }
   for (let i = waiters.length - 1; i >= 0; i--) if (waiters[i].fn()) { waiters[i].r(); waiters.splice(i, 1); }
 }
@@ -1622,16 +1710,18 @@ async function talk(c, lines, dur = 2.7) { for (const l of lines) { say(c, l, du
 const SKIP_TUT = /[?&]skiptut/.test(location.search);      // 调试用：index.html?skiptut 跳过木人桩教学
 async function story() {
   await until(() => started);
-  // —— 热身 · 木人桩教学（连环冲拳 → 拍手 → 正撑脚），教完才进任务 1；之后随时可以回来打
+  // —— 热身 · 木人桩教学（普攻 4 连 → 闪避 → 踢 → 连环拳），教完才进任务 1；之后随时可以回来打
   if (!SKIP_TUT) {
   setHint('👉 先去护士站打几下木人桩热热身'); setMark(dummy.g, 1.95);
   await until(() => dummyD() < 1.6);
   setMark(null);
-  { const n0 = dummy.punches; setHint('① 👊 连点或按住【出拳】：连环冲拳，打满 8 拳'); await until(() => dummy.punches - n0 >= 8); }
+  { const n0 = dummy.punches; setHint('① 👊 连点【普攻】：4 段连招，第 4 下是重击 —— 打满 8 下'); await until(() => dummy.punches - n0 >= 8); }
   await wait(0.5);
-  { const n0 = dummy.paks; dummy.teach = true; dummy.swCd = 0.6; setHint('② 🖐 桩手转过来（出现「拍手！」）时按【拍手】'); await until(() => dummy.paks > n0); dummy.teach = false; }
+  { const n0 = dummy.paks; dummy.teach = true; dummy.swCd = 0.6; setHint('② 💨 桩手转过来（出现「闪避！」）时按【闪避】，推着摇杆可以选方向'); await until(() => dummy.paks > n0); dummy.teach = false; }
   await wait(0.6);
-  { const n0 = dummy.kicks; setHint('③ 🦶 按【踢】：正撑脚；紧接着再按一下 → 侧撑脚'); await until(() => dummy.kicks - n0 >= 2); }
+  { const n0 = dummy.kicks; setHint('③ 🦶 点一下【踢】：前蹬；冷却转完后按住【踢】不放 → 回旋踢'); await until(() => dummy.kicks - n0 >= 2); }
+  await wait(0.5);
+  { const n0 = P.flurryUsed; setHint('④ 🥊 按【连环拳】：一口气高速连打，最后一下把人打飞'); await until(() => P.flurryUsed > n0 && !P.flurry && P.punchT <= 0 && P.queue === 0); }
   await wait(0.5);
   bigText('热身完毕'); say(P, '热身完毕，上班。', 2.2); setHint(''); await wait(2.0);
   }
@@ -1643,16 +1733,16 @@ async function story() {
   await talk(e1, ['喂，前台！明天几点退房？', '再拿两双拖鞋、一套新床单。', '什么态度？五星级酒店都比你们强！我要投诉你，扣你五百！']);
   say(P, '这里是医院，不是酒店。', 2.3); await wait(2.4);
   engage(m1, '你怎么跟我姐说话的！');
-  setHint('👊 连环冲拳（第 6 拳标指、贴身出肘），🦶【踢】把他蹬开');
+  setHint('👊 连点【普攻】打 4 段连招，🦶【踢】把他蹬开（会自动锁定最近的人）');
   await until(() => m1.ko);
   engage(m2, '还敢动手？！'); m2.atkCd = 0.7;
-  setHint('🖐 他头顶出现「!」或举手格挡时按【拍手】，破防后伤害翻倍');
+  setHint('💨 他头顶出现「!」时按【闪避】，闪开后伤害翻倍；他举手格挡就用【踢】破防');
   await until(() => m2.ko || P.parries > 0);
-  if (!m2.ko) { setHint('破绽！趁现在连环冲拳（伤害 ×2）'); await until(() => m2.ko); }
+  if (!m2.ko) { setHint('破绽！趁现在普攻连打（伤害 ×2）'); await until(() => m2.ko); }
   engage(e1, '反了你了！我要投诉！'); e1.atkCd = 1.5;
-  setHint('连击满 10 → 按钮变金 → 按住【寸劲】0.4 秒再松开');
+  setHint('先用普攻和【踢】消耗她，【连环拳】留着收尾');
   await until(() => e1.ko || e1.hp <= e1.maxHp * 0.6);
-  if (!e1.ko) { setHint('就是现在！连击满 10 后按住【寸劲】松开，送他去候诊椅'); await until(() => e1.ko); }
+  if (!e1.ko) { setHint('就是现在！贴近按【连环拳】，最后一下寸劲送她去候诊椅'); await until(() => e1.ko); }
   setMark(null); setHint(''); await wait(1.4);
   say(P, '退房请往这边走～', 2.5); await wait(2.8);
 
@@ -1666,7 +1756,7 @@ async function story() {
   await until(() => holding || e2.ko);
   setMark(e2.g, e2.headH + 0.55); setHint('🧯 按住【使用】对准他喷');
   await until(() => !e2.sprayable);
-  setHint('手机飞了！他要冲过来 —— 冲拳 + 拍手');
+  setHint('手机飞了！他要冲过来 —— 普攻连招 + 闪避');
   await until(() => e2.state === 'fight' || e2.ko);
   if (!e2.ko) { engage(e2); await until(() => e2.ko); }
   if (holding) dropExt(); extAvailable = false;
@@ -1681,9 +1771,9 @@ async function story() {
   say(grandpa, '哎哟……别拽我……', 2.4); await wait(1.0);
   say(e3, '风水不好我不住，你让那个大爷换！', 2.7); await wait(2.6);
   engage(e3, '你来得正好，让他换！'); e3.atkCd = 1.0;
-  setHint('冲拳 + 拍手消耗他，再用【抓/摔】');
+  setHint('普攻 + 闪避消耗他，等【过肩摔】亮起来');
   await until(() => e3.ko || e3.hp <= e3.maxHp * 0.4);
-  if (!e3.ko) { setHint('🤼 就是现在！【抓/摔】过肩摔 —— 摔到中间那张空床上'); await until(() => e3.ko); }
+  if (!e3.ko) { setHint('🤼 就是现在！贴近按【过肩摔】—— 摔到中间那张空床上'); await until(() => e3.ko); }
   setMark(null); setHint(''); await wait(1.8);
   say(P, '床位给您安排上了，靠窗的大爷别动～', 2.8); await wait(1.6);
   say(grandpa, '谢谢护士……', 2.2); await wait(1.6);
@@ -1721,14 +1811,14 @@ intro.addEventListener('pointerdown', e => {
 $('again').addEventListener('pointerdown', () => location.reload());
 (async function boot() {
   try {
-    const [ag, meta, ...gs] = await Promise.all([loadGLB('anims.glb'), fetch('./assets/chars/anims.json').then(r => r.json()), ...CHAR_FILES.map(f => loadGLB(f + '.glb'))]);
+    const [ag, meta, ...gs] = await Promise.all([loadGLB('anims.glb'), fetch('./assets/chars/anims.json').then(r => r.json()), ...CHAR_FILES.map(f => loadGLB((CHAR_GLB[f] || f) + '.glb'))]);
     ANIM = { meta, clips: ag.animations, hip: meta._hip };
     CHAR_FILES.forEach((f, i) => { TPL[f] = prepTemplate(gs[i]); });
     buildWorld(); buildDummy(); buildCast();
     camHead.set(P.g.position.x, 1.42, P.g.position.z);
     renderer.compile(scene, camera);
     $('load').style.display = 'none'; intro.classList.add('show');
-    window.__dbg = { THREE, ANIM, playOne, animate, scene, camera, P, enemies, chars, joy, keys, punchDown, punchUp, doParry, doGrab, doKick, dummy, DUMMY, COL, freeAt, useDown, useUp: () => { useHeld = false; },
+    window.__dbg = { THREE, ANIM, playOne, animate, scene, camera, P, enemies, chars, joy, keys, punchDown, punchUp, doDodge, doFlurry, doGrab, doKick, kickDown, kickUp, CD, resetCd: () => { for (const k in CD) CD[k] = 0; }, dummy, DUMMY, COL, freeAt, useDown, useUp: () => { useHeld = false; },
       get s() { return { time, started, frozen, holding, extAvailable, attacker: attacker && attacker.state, yaw, hint: hintEl.textContent, ended: $('end').classList.contains('on'), mark: markTarget && [markTarget.position.x, markTarget.position.z] }; },
       set turbo(v) { turbo = v; }, set frozen(v) { frozen = v; }, setCam: (y, p) => { yaw = y; pitch = p; lastLook = time + 999; }, tp: (x, z) => { P.g.position.set(x, 0, z); camHead.set(x, 1.42, z); }, EXT_POS, cine: (a,b,c,d,e,f,t=99)=>{cine.pos.set(a,b,c);cine.look.set(d,e,f);cine.t=t;} };
     story(); requestAnimationFrame(frame);

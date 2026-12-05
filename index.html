@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="icon" href="data:,">
-<title>温柔小护士 · 医院版</title>
+<title>温柔小护士 · 医院版 v6</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 html,body{margin:0;height:100%;overflow:hidden;background:#000;position:fixed;inset:0;touch-action:none;
@@ -58,26 +58,20 @@ html,body{margin:0;height:100%;overflow:hidden;background:#000;position:fixed;in
 #big.on{animation:bigpop 1.2s ease-out forwards}
 @keyframes bigpop{0%{opacity:0;transform:translate(-50%,-50%) scale(2.4)}12%{opacity:1;transform:translate(-50%,-50%) scale(1)}75%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) scale(1.04)}}
 /* 左下：小地图 + 血条 */
-#mini{position:absolute;left:14px;bottom:12px;width:104px;height:104px;border-radius:50%;border:2px solid rgba(255,255,255,.75);
+#mini{position:absolute;left:12px;top:10px;width:86px;height:86px;border-radius:50%;border:2px solid rgba(255,255,255,.75);
   background:rgba(20,22,26,.7);pointer-events:none}
-#hpbar{position:absolute;left:126px;bottom:16px;width:150px;height:8px;background:rgba(0,0,0,.6);border:1px solid rgba(255,255,255,.35);pointer-events:none}
+#hpbar{position:absolute;left:108px;top:22px;width:150px;height:8px;background:rgba(0,0,0,.6);border:1px solid rgba(255,255,255,.35);pointer-events:none}
 #hpbar i{display:block;height:100%;width:100%;background:#4ccb5a}
-#joy{position:absolute;left:150px;bottom:44px;width:112px;height:112px;border-radius:50%;background:rgba(255,255,255,.1);
-  border:2px solid rgba(255,255,255,.4);pointer-events:none}
+#hpname{position:absolute;left:110px;top:38px;color:#4a2a1c;font-size:13px;font-weight:800;letter-spacing:1px;text-shadow:0 0 4px #fff8ec,0 0 2px #fff8ec;pointer-events:none}
+#joy{position:absolute;left:56px;bottom:34px;width:112px;height:112px;border-radius:50%;background:rgba(255,255,255,.1);
+  border:2px solid rgba(255,255,255,.4);pointer-events:none;opacity:.72;transition:opacity .15s}
+#joy.on{opacity:1}
 #knob{position:absolute;left:50%;top:50%;width:48px;height:48px;margin:-24px 0 0 -24px;border-radius:50%;background:rgba(255,255,255,.55)}
 .btn{position:absolute;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-direction:column;color:#fff;font-weight:800;
   border:2px solid rgba(255,255,255,.7);background:rgba(20,22,26,.55);touch-action:none;transition:opacity .15s,background .15s;line-height:1.15;font-size:14px}
 .btn i{font-style:normal;font-size:22px}
 .btn.on{transform:scale(.92);background:rgba(255,255,255,.3)}
 .btn.dim{opacity:.3}
-#bPunch{right:26px;bottom:22px;width:96px;height:96px;font-size:17px}
-#bPunch i{font-size:30px}
-#bPunch.gold{background:rgba(214,160,20,.85);border-color:#ffe9a0;box-shadow:0 0 18px rgba(255,210,60,.9);color:#fff8d8}
-#bPunch.charge{box-shadow:0 0 34px 8px rgba(255,220,90,1)}
-#bParry{right:136px;bottom:18px;width:76px;height:76px}
-#bGrab{right:118px;bottom:106px;width:72px;height:72px}
-#bUse{right:30px;bottom:132px;width:72px;height:72px}
-#bKick{right:222px;bottom:22px;width:68px;height:68px}
 #alarm{position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,rgba(255,0,0,.05) 30%,rgba(255,0,0,.55) 100%)}
 #alarm.on{animation:alarm .45s linear infinite}
 @keyframes alarm{0%,100%{opacity:0}50%{opacity:1}}
@@ -100,6 +94,56 @@ html,body{margin:0;height:100%;overflow:hidden;background:#000;position:fixed;in
 #end h1{font-size:32px;margin:0 0 28px;line-height:1.5;font-weight:700}
 #again{padding:12px 38px;border-radius:999px;background:#ff5c93;color:#fff;font-size:19px;font-weight:800}
 #again:active{transform:scale(.95)}
+/* v5 漫画式反馈 */
+.bam{position:absolute;left:0;top:0;font:italic 900 34px/1 "Arial Black","PingFang SC",sans-serif;color:#ffe14a;pointer-events:none;white-space:nowrap;
+  -webkit-text-stroke:7px #4a2a1c;paint-order:stroke fill;text-shadow:3px 4px 0 rgba(74,42,28,.55);animation:bam .6s cubic-bezier(.2,1.6,.4,1) forwards}
+.bam.big{font-size:56px;color:#ff8a3a}
+@keyframes bam{0%{opacity:0;transform:translate(-50%,-50%) rotate(var(--r,0deg)) scale(.2)}18%{opacity:1;transform:translate(-50%,-50%) rotate(var(--r,0deg)) scale(1.15)}70%{opacity:1;transform:translate(-50%,-50%) rotate(var(--r,0deg)) scale(1)}100%{opacity:0;transform:translate(-50%,-70%) rotate(var(--r,0deg)) scale(1.05)}}
+#speed{position:absolute;inset:-10%;pointer-events:none;opacity:0;
+  background:repeating-conic-gradient(from 0deg,rgba(255,255,255,0) 0deg 3.2deg,rgba(255,255,255,.85) 3.5deg 4.1deg,rgba(255,255,255,0) 4.4deg 7deg,rgba(74,42,28,.35) 7.2deg 7.5deg,rgba(255,255,255,0) 7.8deg 11deg);
+  -webkit-mask:radial-gradient(ellipse at center,transparent 34%,#000 78%);mask:radial-gradient(ellipse at center,transparent 34%,#000 78%)}
+#speed.on{animation:speedfx .32s ease-out forwards}
+@keyframes speedfx{0%{opacity:0;transform:scale(1.25)}20%{opacity:1}100%{opacity:0;transform:scale(1)}}
+/* v5 卡通 HUD：奶油底 + 棕色描边 */
+.tag .name{background:rgba(255,249,236,.95);border:2px solid #4a2a1c;color:#4a2a1c;border-radius:10px}
+.tag .name::after{border-top-color:#4a2a1c}
+#mission{background:linear-gradient(90deg,rgba(74,42,28,0),rgba(74,42,28,.72) 22%,rgba(74,42,28,.72) 78%,rgba(74,42,28,0))}
+.btn{border:2.5px solid #4a2a1c;background:rgba(255,249,236,.82);color:#4a2a1c}
+.btn.on{background:rgba(255,214,225,.95)}
+#joy{background:rgba(255,249,236,.35);border:2.5px solid rgba(74,42,28,.7)}
+#knob{background:rgba(255,160,190,.85);border:2px solid #4a2a1c}
+#mini{border:2.5px solid #4a2a1c;background:rgba(255,249,236,.8)}
+#hpbar{border:2px solid #4a2a1c;background:rgba(255,249,236,.7);height:10px;border-radius:6px;overflow:hidden}
+#hpbar i{background:#ff7fa6}
+/* v6 手游动作布局：右下大【普攻】，3 个技能沿弧线排开，【闪避】在外侧 */
+.btn{box-shadow:0 3px 0 rgba(74,42,28,.55);font-size:13px;letter-spacing:1px}
+.btn span{position:relative;z-index:1}
+.btn i{position:relative;z-index:1}
+.btn kbd{position:absolute;right:-2px;top:-4px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:#4a2a1c;color:#fff4e0;font:700 11px/18px -apple-system,sans-serif;text-align:center;z-index:3}
+@media (pointer:coarse){.btn kbd{display:none}}
+#bAtk{right:26px;bottom:22px;width:100px;height:100px;font-size:16px;background:rgba(255,206,220,.92)}
+#bAtk i{font-size:34px}
+#bAtk.on{background:rgba(255,160,190,.98)}
+#bAtk::after{content:attr(data-n);position:absolute;left:4px;top:0;font:italic 900 22px/1 "Arial Black",sans-serif;color:#ff5c93;-webkit-text-stroke:4px #fff8ec;paint-order:stroke fill}
+.skill{width:64px;height:64px}
+.skill i{font-size:22px}
+#bS1{right:155px;bottom:52px}
+#bS2{right:112px;bottom:126px}
+#bS3{right:32px;bottom:150px}
+#bDodge{right:246px;bottom:20px;width:60px;height:60px;background:rgba(214,244,232,.9)}
+#bUse{right:204px;bottom:150px;width:56px;height:56px;font-size:12px}
+#bUse i{font-size:18px}
+#bUse.hide{display:none}
+.btn .cd{position:absolute;inset:-2.5px;border-radius:50%;display:none;align-items:center;justify-content:center;z-index:2;font-style:normal;
+  background:conic-gradient(rgba(52,30,20,.72) var(--p,0%),rgba(52,30,20,.18) 0)}
+.btn.cool .cd{display:flex}
+.btn .cd b{color:#fff;font:900 22px/1 -apple-system,"PingFang SC",sans-serif;text-shadow:0 1px 0 #000,0 0 6px rgba(0,0,0,.8)}
+.btn.cool i,.btn.cool span{opacity:.45}
+#bS3.ready{background:rgba(255,214,90,.95);border-color:#4a2a1c;animation:rdy .55s infinite alternate}
+@keyframes rdy{from{box-shadow:0 3px 0 rgba(74,42,28,.55),0 0 0 rgba(255,200,40,.9)}to{box-shadow:0 3px 0 rgba(74,42,28,.55),0 0 20px 5px rgba(255,200,40,.95)}}
+#bS1.charge{background:rgba(255,190,120,.98);box-shadow:0 0 22px 6px rgba(255,170,60,.95)}
+#warn{background:rgba(238,90,110,.94);border:2.5px solid #4a2a1c;border-radius:12px}
+#mini{border:2.5px solid #4a2a1c;background:rgba(255,249,236,.8)}
 </style>
 </head>
 <body>
@@ -107,21 +151,24 @@ html,body{margin:0;height:100%;overflow:hidden;background:#000;position:fixed;in
   <canvas id="c"></canvas>
   <div id="layer"></div>
   <div id="ui"></div>
+  <div id="speed"></div>
   <div id="alarm"></div>
   <div id="mission">任务：熬过值班</div>
   <div id="hint"></div>
-  <div id="warn">拍手！</div>
-  <div id="combo">连环冲拳<b>×0</b></div>
+  <div id="warn">闪避！</div>
+  <div id="combo">连击<b>×0</b></div>
   <div id="sub"></div>
   <div id="big"></div>
   <canvas id="mini" width="208" height="208"></canvas>
   <div id="hpbar"><i id="hpfill"></i></div>
   <div id="joy"><div id="knob"></div></div>
-  <div class="btn" id="bPunch"><i>👊</i><span id="bPunchT">出拳</span></div>
-  <div class="btn" id="bParry"><i>🖐</i>拍手</div>
-  <div class="btn dim" id="bKick"><i>🦶</i>踢</div>
-  <div class="btn dim" id="bGrab"><i>🤼</i>抓/摔</div>
-  <div class="btn dim" id="bUse"><i>🧯</i><span id="bUseT">拿起</span></div>
+  <div id="hpname">小护士</div>
+  <div class="btn" id="bAtk"><i>👊</i><span>普攻</span><kbd>J</kbd></div>
+  <div class="btn skill" id="bS1"><i>🦶</i><span>踢</span><em class="cd"><b></b></em><kbd>U</kbd></div>
+  <div class="btn skill" id="bS2"><i>🥊</i><span>连环拳</span><em class="cd"><b></b></em><kbd>I</kbd></div>
+  <div class="btn skill dim" id="bS3"><i>🤼</i><span>过肩摔</span><em class="cd"><b></b></em><kbd>O</kbd></div>
+  <div class="btn" id="bDodge"><i>💨</i><span>闪避</span><em class="cd"><b></b></em><kbd>空格</kbd></div>
+  <div class="btn hide" id="bUse"><i>🧯</i><span id="bUseT">拿起</span><kbd>E</kbd></div>
   <div id="fade"></div>
   <div id="end"><h1>辛苦啦，<br>今天也是超棒的护士 💗</h1><div id="again">再玩一次</div></div>
   <div id="intro"><p>白班第 10 个小时。</p><p>护士站的呼叫铃又响了。</p><small>—— 点一下屏幕开始 ——</small></div>
