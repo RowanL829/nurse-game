@@ -2,7 +2,7 @@ import * as THREE from './vendor/three.module.js';
 import { GLTFLoader } from './vendor/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from './vendor/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from './vendor/addons/utils/BufferGeometryUtils.js';
-import { toonFrom, addOutline, outlineGroup, toonifyChar, setFace, STYLE, healSeams } from './toon.js?v=630';   // v5 卡通渲染；v6 主角换成自带贴图的 nurse_hy.glb
+import { toonFrom, addOutline, outlineGroup, toonifyChar, setFace, faceTex, STYLE, healSeams } from './toon.js?v=620';   // v5 卡通渲染；v6 主角换成自带贴图的 nurse_hy.glb
 
 /* ============ 基础 ============ */
 const $ = id => document.getElementById(id);
@@ -744,9 +744,12 @@ function say(c, text, dur = 2.2, tone = 'talk') {
   c.sayT = dur;
   if (!c.tag) return;
   const el = c.tag.say, shout = /[！!]/.test(text);
-  el.className = 'say' + (c === P ? ' me' : '') + (shout ? ' shout' : '');
+  el.className = 'say' + (c === P ? ' me' : '') + (shout ? ' shout' : '') + (/^[…\s.·。]+$/.test(text) ? ' dots' : '');      // v6.4：整句都是省略号的对白框把点放大加粗，不会看成一个空框
   el.innerHTML = '<span></span><span class="un"></span>'; el.lastChild.textContent = text;         // 没出的字先占位（透明），对白框大小不跳
   c.typ = { text, i: 0, t: 1, cps: shout ? 32 : 19, shout, snd: tone !== null };
+  { let i0 = 0; while (i0 < text.length && PUNCT.test(text[i0])) i0++;                               // v6.4：开头的标点连同第一个字当场显示（全是省略号的整句直接显示），对白框不会空着弹出来
+    if (i0 < text.length) { i0++; if (tone !== null) blip(c, text[i0 - 1], shout); }
+    c.typ.i = i0; c.typ.t = 0; el.firstChild.textContent = text.slice(0, i0); el.lastChild.textContent = text.slice(i0); if (i0 >= text.length) c.typ = null; }
   void el.offsetWidth; el.classList.add('pop');
 }
 function typeTick(c, dt) {
@@ -863,6 +866,7 @@ function animate(c, dt, snap = false) {
   }
   if (c.tuck > 0.002) { const k = c.tuck; rotWorld(c.b.lUp, _ax, -0.95 * k); rotWorld(c.b.lLeg, _ax, 1.65 * k); rotWorld(c.b.rUp, _ax, -0.55 * k); rotWorld(c.b.rLeg, _ax, 1.25 * k); rotWorld(c.b.neck, _ax, 0.25 * k); }
   if (c.armUp > 0.002) { const k = c.armUp; rotWorld(c.b.lArm, _ax, -2.3 * k); rotWorld(c.b.rArm, _ax, -1.7 * k); rotWorld(c.b.lFore, _ax, -0.5 * k); }                     // 手臂甩过头顶（被摔在空中）   // v6.3 腾空蜷身：收大腿、屈膝、低头（两腿不对称）
+  if (c.flail > 0.002) flailPose(c);                                                                  // v6.4 结尾：被回旋踢踹飞
   if (c.kneel > 0.002) { const k = c.kneel; rotWorld(c.b.lUp, _ax, -1.45 * k); rotWorld(c.b.lLeg, _ax, 1.45 * k); rotWorld(c.b.rUp, _ax, 0.12 * k); rotWorld(c.b.rLeg, _ax, 1.5 * k); }   // 单膝跪
   for (const [ik, side, arm, fore, hand] of [[c.ikL, 1, c.b.lArm, c.b.lFore, c.b.lHand], [c.ikR, -1, c.b.rArm, c.b.rFore, c.b.rHand]]) {
     ik.w += (ik.tw - ik.w) * (1 - Math.exp(-16 * dt));
@@ -889,6 +893,20 @@ function animate(c, dt, snap = false) {
   else if (c === P) ex = P.fightT > 0 ? 'fight' : 'normal';
   else if (c.active) ex = 'angry';
   setFace(c, ex);
+}
+// v6.4 被踹飞的人：身体弓起（后仰成弓 / 被踢得对折）、四肢甩开并各自来回甩。转轴取身体自己的左右 / 前后轴，所以翻着跟头也是同一个姿势
+function flailPose(c) {
+  const k = c.flail, f = c.fl, q = c.rig.getWorldQuaternion(_qf), w = Math.sin(f.t * f.w + f.p), w2 = Math.sin(f.t * f.w * 1.37 + f.p * 2.1), b = c.b;
+  _A.set(1, 0, 0).applyQuaternion(q); _B.set(0, 0, 1).applyQuaternion(q);                              // _A 身体左右轴（绕它 + = 前屈）、_B 身体前后轴（绕它 + = 往左倒）
+  const arch = f.arch * k * (0.8 + 0.2 * w2);
+  rotWorld(b.spine, _A, arch * 0.42); rotWorld(b.spine1, _A, arch * 0.42); rotWorld(b.spine2, _A, arch * 0.4); rotWorld(b.neck, _A, arch * 0.55 + 0.2 * w * k);
+  rotWorld(b.spine1, _B, f.side * 0.4 * k); rotWorld(b.neck, _B, f.side * 0.35 * k);
+  rotWorld(b.lArm, _B, (1.25 + 0.45 * w) * f.al * k); rotWorld(b.rArm, _B, -(1.15 - 0.45 * w) * f.ar * k);                       // 两臂向外甩开
+  rotWorld(b.lArm, _A, (-0.5 + 0.7 * w2) * k); rotWorld(b.rArm, _A, (-0.3 - 0.7 * w2) * k);
+  rotWorld(b.lFore, _A, -(0.5 + 0.4 * w2) * k); rotWorld(b.rFore, _A, -(0.5 - 0.4 * w) * k);
+  rotWorld(b.lUp, _B, (0.55 + 0.2 * w2) * k); rotWorld(b.rUp, _B, -(0.5 - 0.2 * w2) * k);                                          // 两腿岔开
+  rotWorld(b.lUp, _A, (-0.85 * f.lf + 0.5 * w) * k); rotWorld(b.rUp, _A, (0.45 * f.lf - 0.5 * w) * k);                           // 一前一后
+  rotWorld(b.lLeg, _A, (0.75 + 0.45 * w2) * k); rotWorld(b.rLeg, _A, (0.6 - 0.45 * w) * k);
 }
 function setIK(ik, x, y, z, w = 1, k = 1) { ik.tw = w; if (k >= 1) ik.p.set(x, y, z); else { ik.p.x += (x - ik.p.x) * k; ik.p.y += (y - ik.p.y) * k; ik.p.z += (z - ik.p.z) * k; } }
 function sitPose(c, seatY) {                                          // 坐姿用动捕里坐着的那几帧；把胯摆到椅面高度
@@ -930,7 +948,7 @@ const BURST = (() => { let d = ''; const n = 14; for (let i = 0; i < n * 2; i++)
   return `<svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="${d}Z" fill="#fff" stroke="#111" stroke-width="2.6" stroke-linejoin="miter"/></svg>`; })();
 let bamN = 0;
 function bamText(x, y, z, big = false, word = 'punch', cls = '') {
-  if (bamN >= (big ? 7 : 4)) return;
+  if (bamN >= (cls === 'cutk' ? 12 : big ? 7 : 4)) return;
   const s = toScreen(_v2.set(x, y, z)); if (!s.ok) return;
   const d = document.createElement('div'); d.className = 'bam' + (big ? ' big' : '') + (cls ? ' ' + cls : '');
   const w = WORDS[word]; d.innerHTML = (big ? BURST : '') + '<span></span>'; d.lastChild.textContent = w ? w[Math.floor(Math.random() * w.length)] : word;
@@ -1331,7 +1349,7 @@ function updateThrow(dt) {
   e.rig.position.y = hip0; e.rig.rotation.x = pitch; e.face = yaw; e.yawOff = 0; e.lean = arch; e.bend = bend; e.tuck = tuck; e.armUp = arm;
   if (t >= 1) {
     e.thPin = 0; e.tuck = 0; e.armUp = 0;
-    ep.copy(e.land); layDown(e); if (e.land.y > 0) ep.y = e.land.y + 0.08; e.face = e.landYaw; e.t = 0;
+    ep.copy(e.land); layDown(e); ep.y = e.land.y + (e.land.y > 0 ? 0.08 : 0) + (e.lieLift || 0); e.face = e.landYaw; e.t = 0;      // v6.4：落地帧按最低骨骼抬起（和 landHip 用的是同一个量，不会跳）
     if (e.final) { e.hp = 0; e.ko = true; e.state = 'bed'; }
     else { e.hp = Math.max(e.finisher ? 1 : 0, e.hp - 10); if (e.hp <= 0) { e.ko = true; e.state = 'down'; } else e.state = 'slump'; }
     slowT = 0; addShake(0.8); hitstop = 0.12; sfx.slam(); voice(e, 'oof', 0.06); bigText('过肩摔！'); bamText(ep.x, e.land.y + 0.7, ep.z, true, 'slam'); speedLines(0.45);
@@ -1348,7 +1366,7 @@ function throwPin(e) {
   if (e.thClear > 0) {
     e.g.updateMatrixWorld(true); let low = 9;
     for (const bn of THROW_LOW) { const y = wpos(e.b[bn], _v2).y; if (y < low) low = y; }
-    const up = (e.thFloor + 0.07 - low) * e.thClear; if (up > 0) ep.y += up;
+    const up = (e.thFloor + 0.07 - low) * e.thClear + (e.thFloor + 0.03 * e.s - low) * (1 - e.thClear); if (up > 0) ep.y += up;      // v6.4：快落地时也不让最低的骨骼低于鞋底厚度
   }
   e.g.updateMatrixWorld(true);
 }
@@ -1356,6 +1374,7 @@ function throwPin(e) {
 function measureLie(e) {
   const sp = e.g.position.clone(), sf = e.face;
   e.g.position.set(0, 0, 0); e.face = 0; layDown(e); animate(e, 0, true); e.g.updateMatrixWorld(true); e.lieHip = wpos(e.b.hips).clone();
+  { let low = 9; for (const bn of THROW_LOW) { const y = wpos(e.b[bn], _v2).y; if (y < low) low = y; } e.lieLift = clamp(0.035 * e.s - low, 0, 0.12); e.lieHip.y += e.lieLift; }   // v6.4：躺姿里最低的骨骼（脚踝）抬到离地 3.5 cm（骨骼在脚踝中心，鞋底正好贴地），大块头不再脚陷进地里
   e.one = null; e.ow.fall = 0; act(e, 'fall').setEffectiveWeight(0); e.g.position.copy(sp); e.face = sf; animate(e, 0, true);
 }
 // —— 灭火器 ——
@@ -1694,7 +1713,7 @@ function updateEnemy(e, dt) {
       break;
     }
     case 'getup': {
-      const k = Math.min(e.t / 1.1, 1); e.lean = 0; e.face = lerpAngle(e.face, toP, 0.1);
+      const k = Math.min(e.t / 1.1, 1); e.lean = 0; e.face = lerpAngle(e.face, toP, 0.1); if (ep.y > 0 && ep.y < 0.13) ep.y = Math.max(0, ep.y - dt * 0.15);      // v6.4：爬起来时把躺着垫高的那 3 cm 放回去
       if (k >= 1) { e.state = 'fight'; e.atkCd = rand(1, 2); e.swept = false; }
       break;
     }
@@ -1983,9 +2002,9 @@ function updateHUD() {
   for (const c of chars) {
     const t = c.tag; if (!t) continue;
     let show = false, s = null, cd = 0;
-    if (c.visible && started && (c.name || c.sayT > 0)) {
+    if (c.visible && started && (c.name || c.sayT > 0) && (!cutOn || c === P || c.cutShow)) {             // v6.4：过场里只留主角和涌上来的人的对白框
       wpos(c.b.head, _v1); _v1.y += 0.34 * c.s; cd = _v1.distanceTo(camera.position);
-      if (cd < 13) { s = toScreen(_v1); if (s.ok && s.x > -60 && s.x < W + 60) show = true; }
+      if (cd < 13) { s = toScreen(_v1); if (s.ok && s.x > -60 && s.x < W + 60 && s.y > -160 && s.y < H + 80) show = true; }   // v6.4：人在画面上 / 下方很远时不再把对白框硬贴到屏幕边角
     }
     if (c.sayT <= 0 && t.say.textContent) t.say.textContent = '';
     const talking = !!t.say.textContent, koHide = c.ko && c.state !== 'bed' && c.state !== 'rest';
@@ -2009,7 +2028,7 @@ function updateHUD() {
   { // 木人桩名牌 + 【练功】提示
     const t = dummy.tag, near = dummyD() < 2.3 && !nearestEnemy(3.2); let show = false;
     let s = null;
-    if (started && near) { s = toScreen(_v1.set(DUMMY.x, 1.86, DUMMY.z)); if (s.ok && s.x > -60 && s.x < W + 60) show = true; }
+    if (started && near && !cutOn) { s = toScreen(_v1.set(DUMMY.x, 1.86, DUMMY.z)); if (s.ok && s.x > -60 && s.x < W + 60) show = true; }
     if (show !== t.shown) { t.shown = show; t.el.style.display = show ? 'flex' : 'none'; }
     if (show) { setDisp(t.hp, 'none'); setDisp(t.ex, 'none'); setDisp(t.name, ''); tagItems.push({ t, x: clamp(s.x, 70, W - 70), y: Math.max(s.y, 78), pri: 5 }); }
   }
@@ -2047,20 +2066,19 @@ function updateExtras(dt) {
   for (const c of crowd) {
     if (c.gone) continue;
     const cp = c.g.position;
-    if (c.blast) {                                                // 被大回旋踢踹飞：打着转往外飞，撞墙 / 飞远了就变成一颗星
-      const b = c.blast; b.t += dt; b.v.y -= 7 * dt; const hit = moveBody(cp, b.v.x * dt, b.v.z * dt, 0.25); cp.y = Math.max(0, cp.y + b.v.y * dt);
-      c.rig.rotation.x -= b.spin * dt; c.yawOff += b.spin * 0.5 * dt; c.moveAmt = 0;
-      if (b.t > 0.16 && (hit || b.t > b.max)) { c.gone = true; c.visible = false; c.g.visible = false; twinkle(cp.x, cp.y + 1, cp.z, b.i); dustBurst(cp.x, cp.y + 0.6, cp.z, 5, 2); continue; }
+    if (c.blast) {                                                // 被大回旋踢踹飞：身体弓起、四肢甩开，边翻边转往外飞（每人方向 / 高度 / 转法都不一样），撞墙 / 撞天花板 / 飞远了就变成一颗星
+      const b = c.blast, f = c.fl; b.t += dt; f.t += dt; b.v.y -= 6.5 * dt; const hit = moveBody(cp, b.v.x * dt, b.v.z * dt, 0.25); cp.y = Math.max(0, cp.y + b.v.y * dt);
+      c.flail = Math.min(1, b.t / 0.05); c.rig.rotation.x += b.sx * dt; c.rig.rotation.z += b.sz * dt; c.yawOff += b.sy * dt; c.moveAmt = 0;
+      if ((b.t > 0.2 && (hit || cp.y > WH - 1.15)) || b.t > b.max) { c.gone = true; c.visible = false; c.g.visible = false; twinkle(cp.x, cp.y + 1, cp.z, b.i); dustBurst(cp.x, cp.y + 0.6, cp.z, 5, 2); continue; }
       animate(c, dt); continue;
     }
     if (c.delay > 0) { c.delay -= dt; animate(c, dt); continue; }
-    const a = cutF + c.arc, tx = P.g.position.x + Math.sin(a) * c.stop, tz = P.g.position.z + Math.cos(a) * c.stop, dx = tx - cp.x, dz = tz - cp.z, d = Math.hypot(dx, dz) || 1;   // 围成一个扇形挤在她面前
-    if (d > 0.25) { const sp = Math.min(c.speed, d / Math.max(dt, 1e-3)); moveBody(cp, dx / d * sp * dt, dz / d * sp * dt, 0.25); c.moveAmt = 2; } else c.moveAmt = 0;
-    c.face = lerpAngle(c.face, Math.atan2(P.g.position.x - cp.x, P.g.position.z - cp.z), 1 - Math.exp(-10 * dt));
-    setIK(c.ikR, -0.15, c.sh + 0.3 + Math.sin(time * 14 + c.stop * 9) * 0.08, 0.3, 1, 0.3); animate(c, dt);
+    const a = cutF + c.arc, tx = cutC.x + Math.sin(a) * c.stop, tz = cutC.z + Math.cos(a) * c.stop, dx = tx - cp.x, dz = tz - cp.z, d = Math.hypot(dx, dz) || 1;   // v6.4：围成半圆紧贴着她（半径 = 回旋踢脚扫过的弧）
+    if (d > 0.04) { const sp = Math.min(c.speed, d / Math.max(dt, 1e-3)); moveBody(cp, dx / d * sp * dt, dz / d * sp * dt, 0.2); c.moveAmt = d > 0.25 ? 2 : 0; } else { c.moveAmt = 0; c.arrived = true; }
+    c.face = lerpAngle(c.face, Math.atan2(cutC.x - cp.x, cutC.z - cp.z), 1 - Math.exp(-10 * dt));
+    setIK(c.ikR, -0.15, c.sh + 0.3 + Math.sin(time * 14 + c.stop * 9 + c.arc * 5) * 0.08, 0.3, 1, 0.3); c.lean = -0.1; animate(c, dt);
   }
-  if (cutOn) { P.face = lerpAngle(P.face, cutF, 1 - Math.exp(-7 * dt));
-    if (P.spin) { const sp = P.spin; sp.t += dt; const k = Math.min(sp.t / sp.dur, 1); P.yawOff = -Math.PI * 2 * (1 - k) * (1 - k); if (k >= 1) { P.yawOff = 0; P.spin = null; } } }
+  if (cutOn) { P.face = lerpAngle(P.face, cutF, 1 - Math.exp(-7 * dt)); if (P.spin) updateCutKick(dt); }
   for (const b of blinkers) b.visible = alarmOn ? (time * 6 % 1) < 0.5 : (time * 2.2 % 1) < 0.6;
   if (alarmOn) { const k = (Math.sin(time * 14) + 1) / 2; for (const l of lamps) l.material.emissiveIntensity = k * 4; hemi.color.setRGB(1, 1 - k * 0.45, 1 - k * 0.45); }
 }
@@ -2097,7 +2115,7 @@ function update(dt) {
   if (markTarget) { marker.position.set(markTarget.position.x, markH + Math.sin(time * 4) * 0.06, markTarget.position.z); marker.rotation.y = time * 2.5; }
   pumpWaiters();
 }
-let last = performance.now(), turbo = 0;
+let last = performance.now(), turbo = 0, dbgRate = 1;      // dbgRate：自测时把整个游戏（含过场的真实时间轴）按比例放慢，好逐帧截图
 function step(rdt) {
   if (frozen) return;
   if (hitstop > 0) { hitstop -= rdt; return; }
@@ -2106,7 +2124,7 @@ function step(rdt) {
 }
 function frame(now) {
   requestAnimationFrame(frame);
-  const wdt = Math.min((now - last) / 1000, 1), rdt = Math.min(wdt, 0.05); last = now;
+  const wdt = Math.min((now - last) / 1000, 1) * dbgRate, rdt = Math.min(wdt, 0.05); last = now;
   if (turbo) for (let i = 0; i < turbo; i++) { step(1 / 30); updateCamera(1 / 30); } else { step(rdt); updateCamera(frozen ? 0 : rdt); }
   { const tdt = turbo ? turbo / 30 : wdt; rtime += tdt; if (!frozen) for (const c of chars) if (c.typ) typeTick(c, tdt); pumpWaiters(); }   // v6.3：打字机对白 / 过场时间轴走真实时间（慢动作、顿帧时照常）
   uiTick(rdt);
@@ -2203,14 +2221,24 @@ async function story() {
   await wait(2.7);
   await ending();
 }
-/* —— v6.3 结尾：漫画式过场（约 10 秒，全程自动播放，玩家不再操作）——
-   报警 → ① 镜头拉近小护士 → ② 众人涌上来 → ③ 定格分镜（黑白 + 集中线）→ ④ 大回旋踢把所有人同时踹飞（慢动作 + 爆炸框大字 + 震屏）→ ⑤ 人飞出画面变成星星 → ⑥ 最后一格大字 → 结束卡片 */
+/* —— v6.3 结尾：漫画式过场（约 11 秒，全程自动播放，玩家不再操作）——
+   报警 → ① 镜头拉近小护士 → ② 众人涌上来 → ③ 定格分镜（黑白 + 集中线）→ ④ 大回旋踢（慢动作 + 爆炸框大字 + 震屏）→ ⑤ 人飞出画面变成星星 → ⑥ 最后一格大字 → 结束卡片
+   v6.4：过场一开始清掉所有旧对白框 / 名牌和不相干的人，只留涌上来的人群；人群围成半圆紧贴着她（半径 = 回旋踢时脚扫过的弧），
+   她以支撑脚为轴转身，伸直的腿沿半圆依次扫中每个人（间隔 50 ms，每人命中时一小团冲击 + 一个拟声字），最后一个人被扫中时才是白闪 +「轰！！」+ 慢动作 + 强震屏；
+   被踢的人身体弓起、四肢甩开，边翻边转往不同方向、不同高度飞出去 */
 const cutEl = $('cut'), cutWord = $('cutWord'), cutPanel = $('cutPanel'), cutFlash = $('cutFlash');
 let cutShot = null, cutF = Math.PI / 2;
+const cutC = new V3(), kickLog = [];                                              // cutC：她站的位置 = 半圆的圆心 = 回旋踢时支撑脚的落点
+const CUT_ARC = [-1.74, -1.16, -0.58, 0, 0.58, 1.16, 1.74], CUT_R = 0.86;         // 7 个人在她面前 ±100° 的半圆上（相对 cutF 的方位角），肩挨着肩
+const CUT_WORDS = ['啪！', '砰！', '咚！', '嘭！', '咔！', '哒！', '梆！'];
+const KICK = { W: 0.5, GAP: 0.05, PHI: 0.08, HOLD: 0.47 };                        // W 转身蓄力时长；GAP 相邻两人的命中间隔；PHI 脚相对身体朝向的方位角；HOLD 腿伸直那一帧在剪辑里的位置
+// 每个人被踢飞的样子（按命中顺序）：[沿半径往外, 沿脚扫的方向, 向上的速度, 前后翻 rad/s, 侧翻 rad/s, 自转 rad/s, 弓身（负 = 后仰成弓 / 正 = 对折）, 侧弯]
+const CUT_FLY = [[0.75, 0.65, 2.6, -3, 11, 5, -0.9, 0.5], [0.9, 0.4, 4.3, -6, 8, -7, -1.0, -0.3], [0.6, 0.8, 1.6, 2.5, 13, 4, 0.9, 0.6], [1.0, 0.25, 4.6, -8, 6, 6, -1.1, 0.2],
+  [0.7, 0.7, 2.2, -4, 12, -5, -0.8, -0.6], [0.85, 0.5, 3.9, 5, 9, 8, 0.8, 0.4], [0.55, 0.85, 3.2, -6, 10, -6, -1.0, 0.5]];
 const rwait = s => { const t = rtime + s; return until(() => rtime >= t); };       // 真实时间（不受慢动作影响）
 // 过场机位：p / l = 以小护士为原点、面朝人群方向的局部坐标 [左右, 高, 前后]；dur = 0 硬切，否则从当前机位推过去
 function camShot(p, l, dur = 0) {
-  const f = cutF, pp = P.g.position, W3 = a => new V3(pp.x + a[0] * Math.cos(f) + a[2] * Math.sin(f), a[1], pp.z - a[0] * Math.sin(f) + a[2] * Math.cos(f)), p1 = W3(p), l1 = W3(l), mv = dur > 0 && cutShot;
+  const f = cutF, pp = cutC, W3 = a => new V3(pp.x + a[0] * Math.cos(f) + a[2] * Math.sin(f), a[1], pp.z - a[0] * Math.sin(f) + a[2] * Math.cos(f)), p1 = W3(p), l1 = W3(l), mv = dur > 0 && cutShot;
   cutShot = { p0: mv ? cine.pos.clone() : p1.clone(), l0: mv ? cine.look.clone() : l1.clone(), p1, l1, t: 0, dur };
   if (!mv) { cine.pos.copy(p1); cine.look.copy(l1); } cine.t = 1;
 }
@@ -2218,58 +2246,101 @@ function twinkle(x, y, z, i = 0) {
   const s = toScreen(_v2.set(x, y, z)), d = document.createElement('div'); d.className = 'twk'; d.textContent = '✦';
   d.style.left = clamp(s.x, 40, W - 40) + 'px'; d.style.top = clamp(s.y, 50, H - 70) + 'px'; cutEl.appendChild(d); setTimeout(() => d.remove(), 900); sfx.twinkle(i);
 }
+// v6.4 回旋踢：转身蓄力（腿在最后 0.1 秒甩直）→ 伸直的腿匀速扫过半圆 → 收势。转身和扫腿走真实时间，所以相邻两人的命中间隔固定是 KICK.GAP，不受慢动作 / 掉帧影响
+function updateCutKick(dt) {
+  const sp = P.spin, K = KICK, m = ANIM.meta.kickR, pp = P.g.position, om = (CUT_ARC[1] - CUT_ARC[0]) / K.GAP, A0 = CUT_ARC[0] - 0.3, A1 = CUT_ARC[CUT_ARC.length - 1] + 0.12, Ts = (A1 - A0) / om, t = rtime - sp.t0;
+  if (!sp.done) {
+    if (t < K.W) { const u = K.W - t, Y0 = A0 - K.PHI + Math.PI * 2, c = (om * K.W - Y0) / (K.W * K.W); P.yawOff = Y0 - om * u + c * u * u; if (P.one) P.one.t = m.dur * K.HOLD * (t / K.W); }       // 越转越快，转到第一个人跟前时正好是扫腿的角速度
+    else {                                                                                                // 扫腿：匀速，但脚不会越过「下一个还没被踢中的人」—— 掉帧时脚停在他身上等这一下打出来，不会扫过去了人才飞
+      sp.ts = Math.min(sp.sweep ? sp.ts + (rtime - sp.lastT) : t - K.W, Ts); const nx = sp.order[sp.n]; if (nx) sp.ts = Math.min(sp.ts, (nx.arc + 0.05 - A0) / om);
+      const ts = sp.ts; P.yawOff = A0 - K.PHI + om * ts; if (P.one) P.one.t = m.dur * (K.HOLD + 0.03 * ts / Ts); sp.sweep = true; }
+    sp.lastT = rtime;
+  } else { P.yawOff += sp.vel * dt; sp.vel *= Math.exp(-dt / 0.09); }                                    // 收势：跟着慢动作一起慢下来
+  // 支撑脚钉在圆心：整个人绕着支撑脚转，而不是绕着脚下原点甩
+  P.g.rotation.y = P.face + P.yawOff; P.g.updateMatrixWorld(true); wpos(P.b.lFoot, _v1);
+  { const pw = clamp(t / 0.15, 0, 1); pp.x += (cutC.x - _v1.x) * pw; pp.z += (cutC.z - _v1.z) * pw; P.g.updateMatrixWorld(true); }
+  if (!sp.sweep || sp.done) return;
+  // 脚扫到谁跟前就踢中谁：按脚的实际位置算方位角，一帧最多中一个，相邻两下至少隔 0.8 × GAP
+  wpos(P.b.rFoot, _D); wpos(P.b.rToe, _E); _E.add(_D).multiplyScalar(0.5);
+  const ang = lerpAngle(0, Math.atan2(_E.x - cutC.x, _E.z - cutC.z) - cutF, 1), late = sp.ts >= Ts;
+  const c = sp.order[sp.n];
+  if (c && (ang >= c.arc - 0.16 || late) && rtime - sp.lastHit >= K.GAP * 0.8) { sp.lastHit = rtime; cutHit(c, sp.n++, _E, ang, t); }
+  if (sp.n >= sp.order.length) { sp.done = true; sp.vel = om * 0.8; if (P.one) P.one.ts = m.dur / 1.0; }
+}
+function cutHit(c, n, K, ang, t) {
+  const cp = c.g.position, a = cutF + c.arc, rx = Math.sin(a), rz = Math.cos(a), tx = Math.cos(a), tz = -Math.sin(a), V = CUT_FLY[n % CUT_FLY.length], spd = rand(10.5, 13);
+  c.g.updateMatrixWorld(true);
+  const hd = wpos(c.b.head, _A), ch = wpos(c.b.spine2, _B);
+  kickLog.push({ n, slot: +c.arc.toFixed(2), ms: Math.round((t - KICK.W) * 1000), footAng: +ang.toFixed(2), footY: +K.y.toFixed(2), toAxis: +Math.hypot(K.x - cp.x, K.z - cp.z).toFixed(2), toHead: +K.distanceTo(hd).toFixed(2), toChest: +K.distanceTo(ch).toFixed(2) });
+  c.blast = { t: 0, i: n, v: new V3((rx * V[0] + tx * V[1]) * spd, V[2], (rz * V[0] + tz * V[1]) * spd), sx: V[3], sz: V[4], sy: V[5], max: rand(0.62, 0.85) };
+  c.fl = { t: 0, w: rand(13, 19), p: rand(0, 6.28), arch: V[6], side: V[7], al: rand(0.8, 1.1), ar: rand(0.8, 1.1), lf: n % 2 ? 1 : -1 };
+  c.state = 'fly'; c.ikR.tw = 0; c.lean = 0; c.sayT = 0; if (c.tag) c.tag.say.textContent = '';
+  // 每人一小团冲击 + 一个拟声字，落在脚和他之间
+  const ix = (K.x + cp.x) / 2, iz = (K.z + cp.z) / 2;
+  hitFx(ix, K.y, iz); ringFx(ix, K.y, iz, 0.42, 0xffffff, 0.09); puff(0xfff3c4, ix, K.y, iz, rx * 2, 0.6, rz * 2, 0.22, 0.12, 0.6, 0.8);
+  bamText(ix + rx * 0.2, K.y + 0.12, iz + rz * 0.2, false, CUT_WORDS[n % CUT_WORDS.length], 'cutk');
+  sfx.kick(false); sfx.punch(n); addShake(0.25); if (n % 2 === 0) voice(c, 'scream', 0.02);
+  if (n === 0) slow(0.3, 0.6);                                                    // 第一下命中起放慢：先被踢中的人还没飞远，后面的人接着中
+}
 async function ending() {
   const pp = P.g.position, lampEI = lamps.length ? lamps[0].material.emissiveIntensity : 1;
   // 报警：从这一刻起玩家不再操作，操作 HUD 收起，上下拉黑边
   cutOn = true; cutPhase = 'alarm'; P.held = false; P.queue = 0; P.kHold = false; useHeld = false; if (holding) dropExt(); joy.x = joy.y = 0;
   appEl.classList.remove('play'); appEl.classList.add('cut'); cutEl.classList.add('on'); setTimeout(() => cutEl.classList.add('bars'), 30);
   setHint(''); missionEl.classList.remove('on'); setMark(null); P.g.visible = true; forceYaw = null; comboEl.classList.remove('on');
-  senior.stretch = false; alarmOn = true; $('alarm').classList.add('on'); sfx.alarm(); sfx.ding(); addShake(0.35);
-  pp.set(-6.0, 0, 1.2); moveBody(pp, 0, 0, 0.3); camHead.set(pp.x, 1.42, pp.z); P.knock.set(0, 0, 0); stopOne(P);   // 借第一个硬切镜头把她挪到大厅中间的空地（四周没有柜台 / 木人桩挡镜头）
+  // v6.4 清场：所有旧对白框 / 名牌 / 拟声字收掉；前面任务里的人（倒在地上的、还站着的）全部退场，画面里只留她、师姐和马上涌上来的人群
+  for (const c of chars) { c.sayT = 0; c.typ = null; c.cutShow = false; if (c.tag) c.tag.say.textContent = ''; }
+  for (const e of enemies) { e.active = false; e.visible = false; e.g.visible = false; }
+  attacker = null; P.lock = null; for (const el of ui.querySelectorAll('.bam,.float')) el.remove();
+  senior.stretch = false; senior.cutShow = true; alarmOn = true; $('alarm').classList.add('on'); sfx.alarm(); sfx.ding(); addShake(0.35);
+  pp.set(CUT_SPOT[0], 0, CUT_SPOT[1]); moveBody(pp, 0, 0, 0.3); cutC.set(pp.x, 0, pp.z); camHead.set(pp.x, 1.42, pp.z); P.knock.set(0, 0, 0); stopOne(P); P.yawOff = 0;   // 借第一个硬切镜头把她挪到大厅中间的空地（四周没有柜台 / 木人桩挡镜头）
   cutF = Math.atan2(0.5 - pp.x, -pp.z); P.face = cutF + 0.5;       // 人群从走廊口涌进大厅的方向
   // ① 镜头拉近
   camShot([0.8, 1.5, 3.0], [0, 1.38, 0]); camShot([0.5, 1.46, 1.8], [0, 1.38, 0], 1.5);
   say(senior, '……啊。', 1.4);
   await rwait(0.7);
   say(P, '…………', 1.3);
-  const yells = ['护士！！', '我先按的！', '换床！', '拖鞋呢？'];
+  const yells = ['护士！！', '我先按的！', '换床！', '拖鞋呢？'], slot = [3, 1, 5, 0, 6, 2, 4];
   for (let i = 0; i < 7; i++) {
     const c = makeChar(['bgm', 'bgf', 'm1', 'e2', 'm2', 'bgm', 'patient'][i], { cloth: [0xffffff, 0xffd8d8, 0xd8c8a8, 0xc8f0c8, 0xffffff, 0xd0d0ff, 0xffffff][i], height: rand(1.6, 1.78), tag: i < 4, pitchK: [1, 1.1, 0.9, 1.15, 1, 0.85, 1.05][i] });
-    c.g.position.set(0.5 + i * 0.8, 0, rand(-1.3, 1.3)); c.speed = rand(5.6, 6.6); c.face = -Math.PI / 2; c.state = 'run'; c.delay = 0.25 + i * 0.1;
-    c.arc = [0, -0.34, 0.34, -0.7, 0.7, -0.16, 0.2][i]; c.stop = [1.35, 1.45, 1.45, 1.6, 1.6, 2.15, 2.2][i];       // 前排 5 个 + 后排 2 个
+    c.g.position.set(0.5 + i * 0.55, 0, rand(-1.3, 1.3)); c.face = -Math.PI / 2; c.state = 'run'; c.delay = 0.15 + i * 0.07; c.cutShow = true;
+    c.arc = CUT_ARC[slot[i]]; c.stop = CUT_R;                         // v6.4：半圆上一人一个位置
+    { const a = cutF + c.arc, d = Math.hypot(cutC.x + Math.sin(a) * CUT_R - c.g.position.x, cutC.z + Math.cos(a) * CUT_R - c.g.position.z); c.speed = clamp(d / (1.6 - c.delay + i * 0.03), 5.5, 8.5); }   // 跑得远的跑快点：定格前所有人都已经挤到位
     crowd.push(c);
+    try { if (c.toon.faceU) renderer.initTexture(faceTex(c.toon.kind, 'ko')); } catch (e) {}      // v6.4：先把「被踢晕」的表情贴图传上显卡，免得第一下命中时卡一帧
   }
   await rwait(0.8);
   // ② 众人涌上来
-  cutPhase = 'rush'; camShot([-1.0, 1.55, -2.6], [0.3, 1.1, 2.5]); camShot([-0.8, 1.6, -1.9], [0.3, 1.1, 2.5], 1.9); sfx.stampede();
+  cutPhase = 'rush'; senior.cutShow = false; senior.sayT = 0; camShot([-1.0, 1.55, -2.6], [0.3, 1.1, 2.5]); camShot([-0.8, 1.6, -1.9], [0.3, 1.1, 2.5], 1.9); sfx.stampede();
   for (let i = 0; i < 4; i++) { say(crowd[i], yells[i], 6); await rwait(0.33); }
-  await rwait(0.5);
-  // ③ 定格分镜：黑白 + 集中线
-  cutPhase = 'freeze'; camShot([2.7, 0.8, 0.15], [0, 1.2, 0.85]); slow(0.03, 1.1); appEl.classList.add('mono'); cutEl.classList.add('lines'); sfx.sting(); addShake(0.2);
+  { const t1 = rtime + 1.5; await until(() => crowd.every(c => c.arrived) || rtime > t1); }             // v6.4：等所有人都挤到她身边（半圆站满）再定格
+  await rwait(0.3);
+  // ③ 定格分镜：黑白 + 集中线（从人堆里低角度仰拍她的脸，两边是挤上来的人和举着的手）
+  cutPhase = 'freeze'; P.fightT = 6; camShot(CAMS.freeze[0], CAMS.freeze[1]); slow(0.03, 1.1); appEl.classList.add('mono'); cutEl.classList.add('lines'); sfx.sting(); addShake(0.2);
   for (const c of crowd) { c.sayT = 0; if (c.tag) c.tag.say.textContent = ''; }
   say(P, '谁让你说的！！', 3);
   await rwait(1.1);
-  // ④ 大回旋踢：转一整圈扫出去
-  cutPhase = 'kick'; appEl.classList.remove('mono'); cutEl.classList.remove('lines'); slowT = 0; P.sayT = 0;
-  const KD = 0.78, hitAt = KD * hitFrac('kickR');
-  playOne(P, 'kickR', { dur: KD, fadeIn: 0.05, fadeOut: 0.18 }); P.fightT = 6; P.spin = { t: 0, dur: hitAt }; sfx.bigswing(); voice(P, 'hah');
-  await wait(hitAt);
+  // ④ 大回旋踢：转身一圈，伸直的腿沿半圆依次扫中每个人
+  cutPhase = 'kick'; appEl.classList.remove('mono'); cutEl.classList.remove('lines'); slowT = 0; P.sayT = 0; kickLog.length = 0;
+  camShot(CAMS.kick[0], CAMS.kick[1]);
+  for (const c of crowd) if (!c.arrived) { const a = cutF + c.arc; c.g.position.set(cutC.x + Math.sin(a) * c.stop, 0, cutC.z + Math.cos(a) * c.stop); c.face = a + Math.PI; c.arrived = true; }   // 保险：谁还没到位就直接摆到位（借这个硬切镜头）
+  playOne(P, 'kickR', { ts: 1e-9, fadeIn: 0.06, fadeOut: 0.25 }); P.fightT = 6; sfx.bigswing(); voice(P, 'hah');
+  P.spin = { t0: rtime, n: 0, lastHit: -9, sweep: false, done: false, vel: 0, ts: 0, lastT: rtime, order: crowd.slice().sort((a, b) => a.arc - b.arc) };
+  await until(() => P.spin.done);
+  // 最后一个人被扫中：白闪 + 爆炸框「轰！！」+ 慢动作 + 强震屏
+  cutPhase = 'boom';
   cutFlash.classList.remove('on'); void cutFlash.offsetWidth; cutFlash.classList.add('on');
   cutWord.innerHTML = BURST + '<span>轰！！</span>'; cutWord.classList.add('on');
   slow(0.1, 1.2); addShake(1.5); hitstop = 0.14; sfx.boom(); sfx.kick(true); sfx.slam(); speedLines(0.7);
   alarmOn = false; $('alarm').classList.remove('on'); hemi.color.setHex(0xfff6ea); for (const l of lamps) l.material.emissiveIntensity = lampEI;
-  ringFx(pp.x + Math.sin(cutF) * 0.9, 1.1, pp.z + Math.cos(cutF) * 0.9, 2.6, 0xfff1b8, 0.07); dustBurst(pp.x, 0.05, pp.z, 18, 4.5);
-  crowd.forEach((c, i) => {
-    const cp = c.g.position; let nx = cp.x - pp.x, nz = cp.z - pp.z; const d = Math.hypot(nx, nz) || 1; nx /= d; nz /= d; const sp = rand(10, 14);
-    c.blast = { t: 0, i, v: new V3(nx * sp, rand(1.8, 3.4), nz * sp), spin: rand(9, 14) * (i % 2 ? 1 : -1), max: rand(0.5, 0.72) };
-    playOne(c, 'fall', { dur: 0.5, hold: true, fadeIn: 0.06 }); c.ikR.tw = 0; c.state = 'fly'; hitFx(cp.x, c.sh, cp.z); if (i < 3) voice(c, 'scream', i * 0.06);
-  });
-  camShot([3.3, 1.7, -1.7], [0, 1.2, 1.2], 1.1);
+  ringFx(cutC.x, 1.15, cutC.z, 1.7, 0xfff1b8, 0.05); dustBurst(cutC.x, 0.05, cutC.z, 18, 4.5);
+  camShot(CAMS.boom[0], CAMS.boom[1], 1.1);
   await rwait(1.2);
   // ⑤ 众人飞出画面
   cutPhase = 'fly';
   await rwait(1.0);
-  cutPhase = 'calm'; camShot([0.55, 1.42, 2.9], [0, 1.25, 0]); camShot([0.45, 1.42, 2.4], [0, 1.25, 0], 1.2); P.fightT = 0;
+  cutPhase = 'calm'; P.spin = null; P.yawOff = 0; stopOne(P); pp.set(cutC.x, 0, cutC.z); camShot([0.55, 1.42, 2.9], [0, 1.25, 0]); camShot([0.45, 1.42, 2.4], [0, 1.25, 0], 1.2); P.fightT = 0;
+  for (const c of crowd) if (!c.gone) { c.gone = true; c.visible = false; c.g.visible = false; }
   say(P, '呼……', 1.1);
   await rwait(1.3);
   // ⑥ 最后一格
@@ -2277,6 +2348,8 @@ async function ending() {
   await rwait(2.6);
   cutPhase = 'end'; frozen = true; ui.style.display = 'none'; $('end').classList.add('on');
 }
+const CUT_SPOT = [-6.0, 1.2];
+const CAMS = { freeze: [[0.2, 1.2, 0.66], [0, 1.47, 0]], kick: [[0.5, 2.4, -2.4], [0, 1.0, 0.3]], boom: [[0.8, 2.5, -3.6], [0, 1.1, 0.6]] };
 
 /* ============ 启动 ============ */
 const intro = $('intro');
@@ -2306,7 +2379,7 @@ renderer.domElement.addEventListener('webglcontextlost', () => { const el = $('l
     $('load').style.display = 'none'; intro.classList.add('show');
     window.__dbg = { THREE, ANIM, playOne, animate, scene, camera, P, enemies, chars, joy, keys, punchDown, punchUp, doDodge, doFlurry, doGrab, doKick, kickDown, kickUp, CD, resetCd: () => { for (const k in CD) CD[k] = 0; }, dummy, DUMMY, COL, freeAt, useDown, sfx, voice, audioProbe, say, bamText, speedLines, blip, SPEAK, SMP, crowd, ending, senior, MOBILE, smokes, cigState: () => ({ lit: +cigLit.toFixed(2), out: cigOut, dropped: !!cig.dropped, smoke: smokes.filter(p => p.life > 0).length, pool: SMOKE_N, tip: cigTip.toArray().map(v => +v.toFixed(2)) }), useUp: () => { useHeld = false; },
       step: dt => { update(dt); updateCamera(dt); }, TH: [TH_A, TH_B], get cam() { return { camLen, camLift, camSq, yaw, pitch }; }, get tagRects() { return tagRects.map(r => ({ ...r })); }, get s() { return { time, started, frozen, holding, extAvailable, attacker: attacker && attacker.state, yaw, hint: hintObj, hintOn: hintEl.classList.contains('on'), hintText: hintEl.textContent, cut: cutPhase, rtime, play: appEl.classList.contains('play'), missionOn: missionEl.classList.contains('on'), ended: $('end').classList.contains('on'), mark: markTarget && [markTarget.position.x, markTarget.position.z] }; },
-      set turbo(v) { turbo = v; }, set frozen(v) { frozen = v; }, setCam: (y, p) => { yaw = y; pitch = p; lastLook = time + 999; }, tp: (x, z) => { P.g.position.set(x, 0, z); camHead.set(x, 1.42, z); }, EXT_POS, cine: (a,b,c,d,e,f,t=99)=>{cine.pos.set(a,b,c);cine.look.set(d,e,f);cine.t=t;} };
+      set turbo(v) { turbo = v; }, set rate(v) { dbgRate = v; }, CAMS, CUT_SPOT, COL, get kickLog() { return kickLog; }, get cutC() { return cutC; }, get cutF() { return cutF; }, set frozen(v) { frozen = v; }, setCam: (y, p) => { yaw = y; pitch = p; lastLook = time + 999; }, tp: (x, z) => { P.g.position.set(x, 0, z); camHead.set(x, 1.42, z); }, EXT_POS, cine: (a,b,c,d,e,f,t=99)=>{cine.pos.set(a,b,c);cine.look.set(d,e,f);cine.t=t;} };
     story(); requestAnimationFrame(frame);
   } catch (err) { $('loadT').textContent = '加载失败：' + err.message; console.error(err); }
 })();
