@@ -463,7 +463,7 @@ export function toonifyChar(model, kind, bones, o = {}) {
   return { mats, meshes, outlines, faceU, head, style: st, kind, expr: 'normal', H };
 }
 // v6：模型自带脸、头发、帽子和衣服贴图 → 只换成卡通光照（保留贴图）+ 轻描边；不做手绘五官、程序化发型、换色、头身比调整
-export const BAKED_TINT = 0xffffff;
+export const BAKED_TINT = 0xf1f5ff;                                     // v6.1：暖光下肤色偏橙 → 主角材质略往冷色收一点
 function toonifyBaked(sk, o = {}) {
   const mats = [], meshes = [], outlines = [];
   for (const m of sk) {
