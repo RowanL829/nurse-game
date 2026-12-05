@@ -13,7 +13,7 @@ export const EN = {
   '护士站的呼叫铃又响了。': 'The call bell at the nurse station rings again.',
   '—— 点一下屏幕开始 ——': '— Tap the screen to start —',
   '辛苦啦，': 'Great work,',
-  '今天也是超棒的护士 💗': 'another day as an amazing nurse 💗',
+  '今天也是超棒的护士 ♡': 'another day as an amazing nurse ♡',
   '再玩一次': 'Play again',
   '闪避！': 'DODGE!',
   '连击': 'Combo',
@@ -64,7 +64,7 @@ export const EN = {
   '凌晨按铃二十次的大哥': 'Rang the Bell 20 Times at 3 a.m.',
   '靠窗的大爷': 'Grandpa by the Window',
   '师姐': 'Senior Nurse',
-  '🪵 木人桩': '🪵 Wooden Dummy',
+  '木人桩': 'Wooden Dummy',
   '路人': 'Passer-by',
   // —— 对白 ——
   '热身完毕，上班！': 'Warmed up. Time to work!',

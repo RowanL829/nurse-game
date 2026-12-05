@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="icon" href="data:,">
-<title>温柔小护士 · 医院版 v6.5</title>
+<title>温柔小护士 · 医院版 v6.6</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 html,body{margin:0;height:100%;overflow:hidden;background:#000;position:fixed;inset:0;touch-action:none;
@@ -299,11 +299,19 @@ html,body{margin:0;height:100%;overflow:hidden;background:#000;position:fixed;in
 /* 提示里的按键图标：和按钮同一套线条图标，缩成文字大小 */
 #hint .ic{display:inline-flex;width:1.35em;height:1.35em;vertical-align:-.32em;margin:0 1px;border-radius:50%;background:#2a2024;color:#fff;align-items:center;justify-content:center}
 #hint .ic svg{width:74%;height:74%;fill:none;stroke:currentColor;stroke-width:3.4;stroke-linecap:round;stroke-linejoin:round}
-.float .ic{display:none}
-#hint{white-space:nowrap}
+.float .ic{display:inline-flex;width:1.2em;height:1.2em;vertical-align:-.25em;margin:0 2px;border-radius:50%;background:#2a2024;color:#fff;align-items:center;justify-content:center}
+.float .ic svg{width:80%;height:80%;fill:none;stroke:currentColor;stroke-width:3.4;stroke-linecap:round;stroke-linejoin:round}
+/* v6.6：提示 / 任务名不进左上角（语言、小地图、血条那一列），太长就折行 */
+#hint{white-space:normal;max-width:calc(100% - 250px);width:max-content;text-align:center;line-height:1.45}
+#mission{max-width:calc(100% - 250px);overflow:hidden;text-overflow:ellipsis}
+/* v6.6：主角血条从小地图右边挪到小地图正下方，任何宽度的屏幕都碰不到顶部居中的任务名 / 提示 */
+#hpbar{left:12px;top:136px;width:86px}
+/* v6.6：敌人血条放到头顶标签的最上面（对白框和名字上方），整块参与避让，不再夹在名字和头之间被拟声字压住 */
+.tag .hp{order:-1;margin:0 0 16px}
 html[lang=en] .tag .say{white-space:normal;width:max-content;max-width:240px;letter-spacing:0}
 html[lang=en] .tag .say.dots{letter-spacing:3px}
 .bam.en span{font-family:"Arial Black","Helvetica Neue",sans-serif;letter-spacing:0}
+#cutWord.en{font-family:"Arial Black","Helvetica Neue",sans-serif;font-size:92px;letter-spacing:0}
 html[lang=en] #big{letter-spacing:1px;font-size:50px}
 html[lang=en] #cutPanel p{letter-spacing:2px;font-size:54px}
 </style>
@@ -334,10 +342,10 @@ html[lang=en] #cutPanel p{letter-spacing:2px;font-size:54px}
   <div id="lang" title="语言 / Language"><b data-l="zh">中</b><span>/</span><b data-l="en">EN</b></div>
   <div id="cut"><div id="cutBars"></div><div id="cutLines"></div><div id="cutFlash"></div><div id="cutWord"></div><div id="cutPanel"><div id="cutPanelIn"><p id="cutL1"></p><p id="cutL2"></p></div></div></div>
   <div id="fade"></div>
-  <div id="end"><h1><span data-i18n="辛苦啦，">辛苦啦，</span><br><span data-i18n="今天也是超棒的护士 💗">今天也是超棒的护士 💗</span></h1><div id="again" data-i18n="再玩一次">再玩一次</div></div>
+  <div id="end"><h1><span data-i18n="辛苦啦，">辛苦啦，</span><br><span data-i18n="今天也是超棒的护士 ♡">今天也是超棒的护士 ♡</span></h1><div id="again" data-i18n="再玩一次">再玩一次</div></div>
   <div id="intro"><p data-i18n="白班第 10 个小时。">白班第 10 个小时。</p><p data-i18n="护士站的呼叫铃又响了。">护士站的呼叫铃又响了。</p><small data-i18n="—— 点一下屏幕开始 ——">—— 点一下屏幕开始 ——</small></div>
   <div id="load"><div id="loadT">… 0%</div><div class="bar"><i id="loadB"></i></div></div>
 </div>
-<script type="module" src="./game.js?v=650"></script>
+<script type="module" src="./game.js?v=660"></script>
 </body>
 </html>
