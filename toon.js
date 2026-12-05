@@ -114,24 +114,26 @@ const FACE = {
   nurse:   { eye: 'big', ex: 0.39, ey: 0.13, ew: 0.4, eh: 0.43, iris: '#40241a', iris2: '#7a4a2c', brow: { y: -0.27, len: 0.32, tilt: -0.05, w: 0.042, col: '#4a3122' }, mouth: 'smile', blush: 0.4, lash: '#2a1810' },
   senior:  { eye: 'big', ex: 0.36, ey: 0.06, ew: 0.3, eh: 0.27, iris: '#3a2a22', iris2: '#6a4a38', brow: { y: -0.33, len: 0.3, tilt: 0.02, w: 0.034, col: '#2e2320' }, mouth: 'calm', blush: 0.25, lash: '#221612' },
   bgf:     { eye: 'big', ex: 0.36, ey: 0.06, ew: 0.27, eh: 0.24, iris: '#3a2a22', iris2: '#6a4a38', brow: { y: -0.3, len: 0.28, tilt: 0.0, w: 0.03, col: '#4a3428' }, mouth: 'calm', blush: 0.3, lash: '#221612' },
-  e1:      { eye: 'small', ex: 0.36, ey: 0.04, ew: 0.17, eh: 0.15, brow: { y: -0.2, len: 0.36, tilt: 0.34, w: 0.085, col: '#2a2220' }, mouth: 'frown', mustache: true, cheek: 0.2, wrinkle: true },
-  m1:      { eye: 'slit', ex: 0.35, ey: 0.04, ew: 0.24, eh: 0.07, brow: { y: -0.2, len: 0.32, tilt: 0.22, w: 0.05, col: '#1c1a1c' }, mouth: 'smirk', mole: true },
-  m2:      { eye: 'small', ex: 0.38, ey: 0.05, ew: 0.2, eh: 0.2, brow: { y: -0.3, len: 0.3, tilt: -0.2, w: 0.06, col: '#2a2220' }, mouth: 'o', cheek: 0.3, freckle: true },
-  e2:      { eye: 'shades', ex: 0.36, ey: 0.04, ew: 0.34, eh: 0.24, brow: { y: -0.27, len: 0.32, tilt: 0.25, w: 0.06, col: '#3a2c20' }, mouth: 'smirk', stubble: 0.25 },
-  e3:      { eye: 'small', ex: 0.35, ey: 0.04, ew: 0.15, eh: 0.13, brow: { y: -0.17, len: 0.4, tilt: 0.42, w: 0.11, col: '#1c1816' }, mouth: 'grit', stubble: 0.5, scar: true },
-  patient: { eye: 'arc', ex: 0.36, ey: 0.05, ew: 0.22, eh: 0.1, brow: { y: -0.24, len: 0.34, tilt: -0.22, w: 0.07, col: '#f4f4f0' }, mouth: 'smile', wrinkle: true, cheek: 0.25 },
-  bgm:     { eye: 'small', ex: 0.36, ey: 0.05, ew: 0.15, eh: 0.15, brow: { y: -0.24, len: 0.32, tilt: 0.05, w: 0.06, col: '#2a2220' }, mouth: 'calm' },
+  // v6.2：路人的眼睛原来又小又开（像两个钉在脸边上的点）→ 眼距按模型眼窝的实际位置（FACE_EX），眼睛放大、带瞳孔和高光；e1 是「姐」，去掉八字胡
+  e1:      { eye: 'small', ex: 0.3, ey: 0.05, ew: 0.25, eh: 0.19, lashes: true, brow: { y: -0.2, len: 0.3, tilt: 0.3, w: 0.05, col: '#4a2c22' }, mouth: 'frown', lipCol: '#c2453c', cheek: 0.28, wrinkle: true, shadow: 'rgba(120,90,170,.35)' },
+  m1:      { eye: 'slit', ex: 0.3, ey: 0.05, ew: 0.26, eh: 0.09, brow: { y: -0.16, len: 0.3, tilt: 0.22, w: 0.055, col: '#1c1a1c' }, mouth: 'smirk', mole: true },
+  m2:      { eye: 'small', ex: 0.3, ey: 0.06, ew: 0.25, eh: 0.24, brow: { y: -0.25, len: 0.26, tilt: -0.2, w: 0.055, col: '#2a2220' }, mouth: 'o', cheek: 0.3, freckle: true },
+  e2:      { eye: 'small', ex: 0.3, ey: 0.05, ew: 0.25, eh: 0.17, brow: { y: -0.17, len: 0.3, tilt: 0.26, w: 0.06, col: '#7a5a20' }, mouth: 'smirk', stubble: 0.22 },
+  e3:      { eye: 'small', ex: 0.3, ey: 0.05, ew: 0.23, eh: 0.16, brow: { y: -0.13, len: 0.34, tilt: 0.4, w: 0.1, col: '#1c1816' }, mouth: 'grit', stubble: 0.45, scar: true },
+  patient: { eye: 'arc', ex: 0.3, ey: 0.05, ew: 0.24, eh: 0.1, brow: { y: -0.2, len: 0.3, tilt: -0.22, w: 0.07, col: '#f4f4f0' }, mouth: 'smile', wrinkle: true, cheek: 0.25 },
+  bgm:     { eye: 'small', ex: 0.3, ey: 0.05, ew: 0.24, eh: 0.2, brow: { y: -0.2, len: 0.28, tilt: 0.05, w: 0.055, col: '#2a2220' }, mouth: 'calm', cheek: 0.15 },
 };
+const FACE_EX = {};                                          // kind → 眼距（单位 u），toonifyChar 第一次量到模型眼窝位置时写入
 function ell(x, cx, cy, rx, ry, fill, rot = 0) { x.beginPath(); x.ellipse(cx, cy, rx, ry, rot, 0, Math.PI * 2); x.fillStyle = fill; x.fill(); }
 function stroke(x, pts, w, col, cap = 'round') {
   x.beginPath(); x.moveTo(pts[0], pts[1]);
   if (pts.length === 6) x.quadraticCurveTo(pts[2], pts[3], pts[4], pts[5]); else if (pts.length === 8) x.bezierCurveTo(pts[2], pts[3], pts[4], pts[5], pts[6], pts[7]); else for (let i = 2; i < pts.length; i += 2) x.lineTo(pts[i], pts[i + 1]);
   x.lineWidth = w; x.strokeStyle = col; x.lineCap = cap; x.lineJoin = 'round'; x.stroke();
 }
-function drawFace(x, st, expr) {
+function drawFace(x, st, expr, exFix) {
   x.save();
   x.translate(FACE_PX / 2, FACE_PX * FACE_TOP / FACE_SPAN); x.scale(FACE_PX / FACE_SPAN, FACE_PX / FACE_SPAN);
-  const { ex, ey, ew, eh } = st, big = st.eye === 'big', ink = st.lash || '#2a1c18';
+  const { ey, ew, eh } = st, ex = exFix || st.ex, big = st.eye === 'big', ink = st.lash || '#2a1c18';
   // 腮红
   const blush = st.blush || st.cheek || 0;
   if (blush) for (const s of [-1, 1]) {
@@ -154,10 +156,19 @@ function drawFace(x, st, expr) {
     }
     if (closed || st.eye === 'arc') { const w = ew * 0.55, up = st.eye === 'arc' && !closed ? -1 : 1; stroke(x, [cx - w, cy + 0.02, cx, cy + 0.02 + up * eh * (big ? 0.28 : 0.6), cx + w, cy + 0.02], big ? 0.04 : 0.035, ink); continue; }
     if (st.eye === 'slit') { stroke(x, [cx - ew / 2, cy - s * 0.03, cx, cy + 0.03, cx + ew / 2, cy + s * 0.03], 0.05, ink); ell(x, cx + s * 0.02, cy + 0.012, 0.03, 0.022, '#fff'); ell(x, cx + s * 0.02, cy + 0.012, 0.016, 0.02, '#111'); continue; }
-    if (st.eye === 'small') {
-      ell(x, cx, cy, ew / 2, eh / 2, '#fff'); x.lineWidth = 0.022; x.strokeStyle = ink; x.stroke();
-      ell(x, cx + (expr === 'angry' ? -s * 0.02 : 0), cy + 0.01, ew * 0.3, eh * 0.36, '#1a1412');
-      if (expr === 'angry' || st.brow.tilt > 0.2) { x.save(); x.fillStyle = st.lidCol || 'rgba(0,0,0,0)'; x.restore(); stroke(x, [cx - s * ew * 0.6, cy - eh * 0.62, cx + s * ew * 0.62, cy - eh * 0.18], 0.04, ink); }
+    if (st.eye === 'small') {                                  // v6.2：漫画式小眼睛 —— 眼白 + 深棕瞳 + 高光 + 粗上眼线
+      const ang = expr === 'angry', hh = eh / 2 * (ang ? 0.82 : 1);
+      if (st.shadow) ell(x, cx, cy - hh * 0.5, ew * 0.56, hh * 1.1, st.shadow);                  // 眼影（阿姨）
+      x.save(); x.beginPath(); x.ellipse(cx, cy, ew / 2, hh, 0, 0, Math.PI * 2); x.clip();
+      x.fillStyle = '#fffaf4'; x.fillRect(cx - ew, cy - eh, ew * 2, eh * 2);
+      const ix = cx + (ang ? -s * 0.012 : 0);
+      ell(x, ix, cy + hh * 0.06, ew * 0.3, hh * 0.92, '#4a2c1c'); ell(x, ix, cy + hh * 0.06, ew * 0.16, hh * 0.5, '#170e0a');
+      x.fillStyle = 'rgba(40,20,10,.3)'; x.fillRect(cx - ew, cy - hh, ew * 2, hh * 0.4);
+      ell(x, ix - ew * 0.11, cy - hh * 0.3, ew * 0.085, hh * 0.24, '#fff');
+      x.restore();
+      stroke(x, [cx - s * ew * 0.52, cy - hh * 0.2, cx - s * ew * 0.3, cy - hh * 1.12, cx + s * ew * 0.25, cy - hh * 1.14, cx + s * ew * 0.58, cy - hh * 0.3], 0.042, ink);   // 上眼线
+      stroke(x, [cx - s * ew * 0.36, cy + hh * 0.98, cx, cy + hh * 1.1, cx + s * ew * 0.4, cy + hh * 0.9], 0.013, 'rgba(70,40,28,.65)');                                   // 下眼线
+      if (st.lashes) stroke(x, [cx + s * ew * 0.58, cy - hh * 0.3, cx + s * ew * 0.72, cy - hh * 0.75], 0.03, ink);
       continue;
     }
     // big：大眼睛（设定图那种：深棕椭圆瞳 + 上眼线 + 高光）
@@ -191,7 +202,7 @@ function drawFace(x, st, expr) {
   if (big) stroke(x, [0.015, 0.36, 0.035, 0.4, 0.0, 0.41], 0.016, 'rgba(190,110,80,.75)');
   else { stroke(x, [-0.02, 0.2, -0.07, 0.4, 0.04, 0.42], 0.022, 'rgba(140,80,55,.75)'); }
   // —— 嘴 ——
-  const my = 0.66, lip = big ? '#a8483c' : '#6a3028';
+  const my = 0.66, lip = st.lipCol || (big ? '#a8483c' : '#6a3028');
   const mouth = hurt ? 'ouch' : ko ? 'ko' : expr === 'fight' ? 'firm' : expr === 'angry' && st.mouth !== 'grit' ? 'shout' : st.mouth;
   if (mouth === 'smile') { stroke(x, [-0.15, my - 0.02, 0, my + 0.07, 0.15, my - 0.02], 0.024, lip); for (const s of [-1, 1]) stroke(x, [s * 0.15, my - 0.035, s * 0.17, my - 0.02], 0.02, lip); }
   else if (mouth === 'calm') stroke(x, [-0.11, my, 0, my + 0.03, 0.11, my], 0.024, lip);
@@ -218,7 +229,7 @@ export function faceTex(kind, expr = 'normal') {
   const key = kind + '|' + expr; let t = FACE_TEX.get(key);
   if (!t) {
     const c = document.createElement('canvas'); c.width = c.height = FACE_PX;
-    drawFace(c.getContext('2d'), FACE[kind] || FACE.bgm, expr);
+    drawFace(c.getContext('2d'), FACE[kind] || FACE.bgm, expr, FACE_EX[kind]);
     t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
     t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; FACE_TEX.set(key, t);
   }
@@ -304,6 +315,7 @@ const HAIR = {
   nurse:  { color: 0x4d3323, end: [[0, 50], [14, 61], [30, 73], [44, 88], [54, 112], [62, 142], [70, 148], [78, 114], [98, 108], [125, 126], [180, 130]], jag: 2, jagN: 24, bulge: 0.18, part: 0.8 },
   bob:    { color: 0x2e2320, end: [[0, 62], [30, 70], [50, 96], [66, 140], [90, 146], [180, 150]], jag: 3, jagN: 22, bulge: 0.09, part: 0.4 },
   perm:   { color: 0x5a3a2a, end: [[0, 52], [40, 70], [60, 118], [90, 124], [180, 128]], jag: 0, bulge: 0.2, curl: 0.05, part: 0 },
+  auntie: { color: 0x6a3a30, end: [[0, 56], [36, 66], [56, 104], [90, 112], [180, 116]], jag: 0, bulge: 0.26, curl: 0.075, part: 0 },   // v6.2：烫发大姐
   crop:   { color: 0x1e1c1e, end: [[0, 50], [40, 62], [58, 92], [72, 100], [86, 86], [110, 100], [180, 112]], jag: 5, jagN: 30, bulge: 0.05, part: 0 },
   bowl:   { color: 0x1e1c1e, end: [[0, 74], [50, 80], [70, 92], [180, 98]], jag: 1.5, jagN: 40, bulge: 0.12, part: 0 },
   spiky:  { color: 0xe8c040, end: [[0, 46], [40, 60], [60, 90], [86, 84], [110, 100], [180, 110]], jag: 12, jagN: 18, bulge: 0.1, spike: 0.22, part: 0 },
@@ -407,16 +419,100 @@ function buildHair(h, kind, st, hairColor) {
 /* ============ 人物风格表 ============ */
 export const STYLE = {
   nurse:   { skin: 0xf7cda8, head: 1.14, headY: 0.97, headW: 0.94, wide: 0.87, hair: 'nurse', cap: true, cloth: { fabric: 0xeab2bf, trim: 0xfbf3f0, shoes: 0xfaf8f4, duck: 0xffcf33, beak: 0xf28c28, dark: 0x2a2424 }, limb: 0.94, ol: 0.0027 },
-  senior:  { skin: 0xf6ceb0, head: 1.14, hair: 'bob', cap: true, limb: 0.95 },
-  e1:      { skin: 0xe8b890, head: 1.22, hair: 'ring', wide: 1.22, limb: 1.0 },
-  m1:      { skin: 0xdcb088, head: 1.1, hair: 'crop', wide: 0.92, limb: 0.9, long: 1.08 },
-  m2:      { skin: 0xf0c8a0, head: 1.3, hair: 'bowl', wide: 1.08, limb: 0.95 },
-  e2:      { skin: 0xe8be98, head: 1.14, hair: 'spiky', limb: 0.92 },
-  e3:      { skin: 0xd8a078, head: 1.04, hair: 'bald', wide: 1.2, limb: 1.12 },
-  patient: { skin: 0xf0cdb0, head: 1.2, hair: 'ring', hairColor: 0xf0f0ec, limb: 0.9 },
-  bgf:     { skin: 0xf6d2b6, head: 1.18, hair: 'perm', limb: 0.94 },
-  bgm:     { skin: 0xe6bc98, head: 1.15, hair: 'crop', limb: 0.95 },
+  // v6.2：头身比收一收（原来 1.2–1.3 倍的头把脖子吃掉了）、肤色往主角贴图的浅暖色靠、肩不再被 wide 撑得过宽
+  senior:  { skin: 0xf9d8bf, head: 1.12, hair: 'bob', cap: true, limb: 0.95 },
+  e1:      { skin: 0xf2cba8, head: 1.14, hair: 'auntie', wide: 1.14, limb: 1.0 },
+  m1:      { skin: 0xeac29e, head: 1.08, hair: 'crop', wide: 0.94, limb: 0.92, long: 1.05 },
+  m2:      { skin: 0xf5d2b0, head: 1.16, hair: 'bowl', wide: 1.04, limb: 0.95 },
+  e2:      { skin: 0xf0caa6, head: 1.1, hair: 'spiky', limb: 0.94 },
+  e3:      { skin: 0xe2b28c, head: 1.04, hair: 'bald', wide: 1.14, limb: 1.08 },
+  patient: { skin: 0xf5d6bc, head: 1.12, hair: 'ring', hairColor: 0xf0f0ec, limb: 0.92 },
+  bgf:     { skin: 0xf8d8c0, head: 1.12, hair: 'perm', limb: 0.94 },
+  bgm:     { skin: 0xf0caa8, head: 1.1, hair: 'crop', limb: 0.95 },
 };
+
+/* ============ v6.2：路人衣服 —— 写实照片贴图压成粉彩色块（只留一点花纹），和场景的卡通色板统一 ============ */
+const AVG = new Map();
+function avgColor(tex) {
+  if (AVG.has(tex.uuid)) return AVG.get(tex.uuid);
+  const c = new THREE.Color(0x808080);
+  try {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 16; const x = cv.getContext('2d', { willReadFrequently: true });
+    x.drawImage(tex.image, 0, 0, 16, 16); const d = x.getImageData(0, 0, 16, 16).data; let r = 0, g = 0, b = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 40) continue; r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
+    if (n) c.setRGB(r / n / 255, g / n / 255, b / n / 255, THREE.SRGBColorSpace);
+  } catch (e) { /* 读不到像素就用中灰 */ }
+  AVG.set(tex.uuid, c); return c;
+}
+function pastel(avg) {                                        // 暗色提亮到中间调、饱和度收一点：黑衬衫 → 炭灰蓝，藏青 → 雾蓝
+  const h = {}; avg.getHSL(h, THREE.SRGBColorSpace);
+  return new THREE.Color().setHSL(h.h, Math.min(h.s * 0.9 + 0.06, 0.5), 0.44 + 0.4 * h.l, THREE.SRGBColorSpace);
+}
+function clothMat(src) {
+  if (!src.map) return toonFrom(src);
+  const avg = avgColor(src.map), m = toon(pastel(avg), { map: src.map }), uAvg = { value: avg };
+  m.onBeforeCompile = sh => {
+    sh.uniforms.uAvg = uAvg;
+    sh.fragmentShader = 'uniform vec3 uAvg;\n' + sh.fragmentShader.replace('#include <map_fragment>', `
+      #ifdef USE_MAP
+      { vec3 tx = texture2D(map, vMapUv).rgb; vec3 r = clamp(tx / max(uAvg, vec3(0.03)), 0.55, 1.6); diffuseColor.rgb *= mix(vec3(1.0), r, 0.42); }
+      #endif`);
+  };
+  m.customProgramCacheKey = () => 'tooncloth';
+  return m;
+}
+
+/* ============ v6.2：衣服底下的皮肤三角面直接剔掉 —— 领口 / 袖口不再有皮肤碎片从布料里戳出来 ============ */
+// 只剔「紧贴着布料」的皮肤（离布料三角面 < 11 mm 且布料在皮肤外侧）：这些地方才会戳穿布料；
+// 领口、下摆里面离布料远的皮肤留着 —— 从领口看进去应该是脖子和胸口，而不是衣服的内壁。
+function cullCoveredSkin(skinGeo, clothGeos, head) {
+  if (skinGeo.userData.culled || !skinGeo.index) return; skinGeo.userData.culled = true;
+  const R = 0.011, cell = 0.04, grid = new Map(), T = [];
+  for (const g of clothGeos) {
+    const p = g.attributes.position, ix = g.index ? g.index.array : null; if (!ix) continue;
+    for (let t = 0; t < ix.length; t += 3) {
+      const a = ix[t], b = ix[t + 1], c = ix[t + 2], o = T.length;
+      T.push(p.getX(a), p.getY(a), p.getZ(a), p.getX(b), p.getY(b), p.getZ(b), p.getX(c), p.getY(c), p.getZ(c));
+      const x0 = Math.floor((Math.min(T[o], T[o + 3], T[o + 6]) - R) / cell), x1 = Math.floor((Math.max(T[o], T[o + 3], T[o + 6]) + R) / cell);
+      const y0 = Math.floor((Math.min(T[o + 1], T[o + 4], T[o + 7]) - R) / cell), y1 = Math.floor((Math.max(T[o + 1], T[o + 4], T[o + 7]) + R) / cell);
+      const z0 = Math.floor((Math.min(T[o + 2], T[o + 5], T[o + 8]) - R) / cell), z1 = Math.floor((Math.max(T[o + 2], T[o + 5], T[o + 8]) + R) / cell);
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) { const k = x + '_' + y + '_' + z; let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(o); }
+    }
+  }
+  // 点到三角形的最近点（Ericson, Real-Time Collision Detection 5.1.5），结果写进 q
+  const q = [0, 0, 0];
+  const closest = (px, py, pz, o) => {
+    const ax = T[o], ay = T[o + 1], az = T[o + 2], bx = T[o + 3], by = T[o + 4], bz = T[o + 5], cx = T[o + 6], cy = T[o + 7], cz = T[o + 8];
+    const abx = bx - ax, aby = by - ay, abz = bz - az, acx = cx - ax, acy = cy - ay, acz = cz - az, apx = px - ax, apy = py - ay, apz = pz - az;
+    const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
+    if (d1 <= 0 && d2 <= 0) { q[0] = ax; q[1] = ay; q[2] = az; return; }
+    const bpx = px - bx, bpy = py - by, bpz = pz - bz, d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
+    if (d3 >= 0 && d4 <= d3) { q[0] = bx; q[1] = by; q[2] = bz; return; }
+    const vc = d1 * d4 - d3 * d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1 / (d1 - d3); q[0] = ax + abx * v; q[1] = ay + aby * v; q[2] = az + abz * v; return; }
+    const cpx = px - cx, cpy = py - cy, cpz = pz - cz, d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
+    if (d6 >= 0 && d5 <= d6) { q[0] = cx; q[1] = cy; q[2] = cz; return; }
+    const vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); q[0] = ax + acx * w; q[1] = ay + acy * w; q[2] = az + acz * w; return; }
+    const va = d3 * d6 - d5 * d4;
+    if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { const w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); q[0] = bx + (cx - bx) * w; q[1] = by + (cy - by) * w; q[2] = bz + (cz - bz) * w; return; }
+    const dn = 1 / (va + vb + vc), v = vb * dn, w = vc * dn; q[0] = ax + abx * v + acx * w; q[1] = ay + aby * v + acy * w; q[2] = az + abz * v + acz * w;
+  };
+  const p = skinGeo.attributes.position, n = skinGeo.attributes.normal, cov = new Uint8Array(p.count), R2 = R * R, top = head.chinY - 0.015;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i); if (y > top) continue;                 // 头、脸永远不剔
+    const l = grid.get(Math.floor(x / cell) + '_' + Math.floor(y / cell) + '_' + Math.floor(z / cell)); if (!l) continue;
+    const nx = n.getX(i), ny = n.getY(i), nz = n.getZ(i);
+    for (let k = 0; k < l.length; k++) {
+      closest(x, y, z, l[k]); const dx = q[0] - x, dy = q[1] - y, dz = q[2] - z, d2 = dx * dx + dy * dy + dz * dz; if (d2 > R2) continue;
+      if (d2 < 9e-6 || dx * nx + dy * ny + dz * nz > 0.35 * Math.sqrt(d2)) { cov[i] = 1; break; }   // 布料在皮肤外侧（或几乎贴在一起）
+    }
+  }
+  const idx = skinGeo.index.array, keep = [];
+  for (let t = 0; t < idx.length; t += 3) if (!(cov[idx[t]] && cov[idx[t + 1]] && cov[idx[t + 2]])) keep.push(idx[t], idx[t + 1], idx[t + 2]);
+  skinGeo.userData.culledTris = (idx.length - keep.length) / 3;
+  skinGeo.setIndex(keep);
+}
 
 /* ============ 把一个克隆出来的 glb 人物卡通化 ============ */
 // model：SkeletonUtils.clone 出来的场景；bones：{ head, lArm, rArm, lUp, rUp ... }；o：{ cloth, hair, shadow }
@@ -427,6 +523,8 @@ export function toonifyChar(model, kind, bones, o = {}) {
   const skinMesh = byName(/_skin$/), eyeMesh = byName(/_eye$/);
   if (!skinMesh) return toonifyBaked(sk, o);                                 // v6：自带贴图的模型，不画五官/发型/换色
   const head = measureHead(skinMesh.geometry, eyeMesh.geometry);
+  if (kind !== 'nurse' && FACE_EX[kind] === undefined) FACE_EX[kind] = Math.min(0.34, Math.max(0.25, head.eyeX / head.u * 1.04));   // v6.2：眼睛画在模型眼窝的位置上
+  if (kind !== 'nurse') cullCoveredSkin(skinMesh.geometry, sk.filter(m => /_(cl\d|shoes)$/.test(m.material.name || '')).map(m => m.geometry), head);
   const faceU = { value: faceTex(kind, 'normal') };
   const skin = skinMat(st.skin, head, faceU, kind === 'nurse' ? 0 : 2 * 0.12 * 0.009);
   for (const m of sk) {
@@ -435,10 +533,10 @@ export function toonifyChar(model, kind, bones, o = {}) {
     if (/_(skin|eye)$/.test(n)) mat = skin;
     else if (/_(brow|lash|hair|bun|bow|cap|trim)$/.test(n)) mat = null;      // 写实毛发/旧帽子：隐藏，换程序化卡通件
     else if (n === 'cap_white') mat = null;
-    else if (/_cl\d$/.test(n)) mat = toon(o.cloth !== undefined ? o.cloth : 0xffffff, { map: o.cloth !== undefined ? null : src.map });
+    else if (/_cl\d$/.test(n)) mat = o.cloth !== undefined ? toon(o.cloth) : clothMat(src);
     else if (n === 'nurse_fabric') mat = tunicMat(st.cloth.fabric);
     else if (kind === 'nurse') { const key = n.replace('nurse_', ''); mat = toon(st.cloth[key] !== undefined ? st.cloth[key] : 0xffffff); }
-    else if (/_shoes$/.test(n)) mat = toon(0x4a4250);
+    else if (/_shoes$/.test(n)) mat = toon(0x6a5a62);
     else mat = toonFrom(src);
     if (!mat) { m.visible = false; hidden.push(m); continue; }
     if (!mat.userData.base) { mat.userData.base = mat.color.clone(); mat.userData.em = mat.emissive.clone(); mats.push(mat); }
@@ -456,10 +554,10 @@ export function toonifyChar(model, kind, bones, o = {}) {
   const lk = st.limb || 1;
   if (lk !== 1) for (const b of [bones.lArm, bones.rArm, bones.lUp, bones.rUp]) if (b) b.scale.set(lk, 1, lk);
   // —— 描边 ——
-  const ol = st.ol || 0.004;
+  const ol = st.ol || 0.0034, olc = 0x6a4034;                                                    // v6.2：和主角同一条描边（粗细、颜色）
   const outlines = [];
-  for (const m of meshes) if (m.material !== skin || m === skinMesh) outlines.push(addOutline(m, ol, undefined, m === skinMesh ? outlineGeoNoFace(m.geometry, head, kind !== 'nurse') : null));
-  for (const p of hairParts) { outlines.push(addOutline(p, ol / st.head)); meshes.push(p); }
+  for (const m of meshes) if (m.material !== skin || m === skinMesh) outlines.push(addOutline(m, ol, olc, m === skinMesh ? outlineGeoNoFace(m.geometry, head, kind !== 'nurse') : null));
+  for (const p of hairParts) { outlines.push(addOutline(p, ol / st.head, olc)); meshes.push(p); }
   return { mats, meshes, outlines, faceU, head, style: st, kind, expr: 'normal', H };
 }
 // v6：模型自带脸、头发、帽子和衣服贴图 → 只换成卡通光照（保留贴图）+ 轻描边；不做手绘五官、程序化发型、换色、头身比调整

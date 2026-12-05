@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="icon" href="data:,">
-<title>温柔小护士 · 医院版 v6</title>
+<title>温柔小护士 · 医院版 v6.2</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 html,body{margin:0;height:100%;overflow:hidden;background:#000;position:fixed;inset:0;touch-action:none;
@@ -144,6 +144,50 @@ html,body{margin:0;height:100%;overflow:hidden;background:#000;position:fixed;in
 #bS1.charge{background:rgba(255,190,120,.98);box-shadow:0 0 22px 6px rgba(255,170,60,.95)}
 #warn{background:rgba(238,90,110,.94);border:2.5px solid #4a2a1c;border-radius:12px}
 #mini{border:2.5px solid #4a2a1c;background:rgba(255,249,236,.8)}
+
+/* ============ v6.2 漫画化 UI：平时屏幕上只留必要信息 ============ */
+/* 任务名：开场闪几秒后淡出 */
+#mission{opacity:0;transition:opacity .6s;top:10px;font-weight:800;font-size:16px}
+#mission.on{opacity:1}
+/* 提示：漫画旁白框（白底黑边、略斜），新目标出现时弹出几秒，卡住 8 秒再出现 */
+#hint{top:46px;padding:5px 16px 4px;background:#fff;color:#111;border:2.5px solid #111;border-radius:4px;font-size:14px;font-weight:800;letter-spacing:.5px;text-shadow:none;
+  box-shadow:3px 3px 0 rgba(17,17,17,.3);opacity:0;transform:translateX(-50%) skewX(-6deg);transition:opacity .45s}
+#hint.on{opacity:1}
+#hint:empty{opacity:0}
+#hint.pop{animation:hintpop2 .3s cubic-bezier(.2,1.6,.4,1)}
+@keyframes hintpop2{0%{transform:translateX(-50%) skewX(-6deg) scale(.6)}100%{transform:translateX(-50%) skewX(-6deg) scale(1)}}
+/* 对白框：白底黑粗边，尖角指向说话人（--tx：框被屏幕边缘挡住时尖角跟着人走） */
+.tag .say{position:relative;max-width:220px;margin-bottom:13px;padding:7px 14px 6px;background:#fff;color:#111;border:3px solid #111;border-radius:18px;
+  font-size:15px;font-weight:900;line-height:1.25;letter-spacing:.5px;text-shadow:none;white-space:nowrap;box-shadow:3px 4px 0 rgba(17,17,17,.25);transform-origin:50% 130%}
+.tag .say::before{content:"";position:absolute;left:calc(50% + var(--tx,0px));bottom:-14px;margin-left:-9px;border:9px solid transparent;border-top:14px solid #111;border-bottom:0}
+.tag .say::after{content:"";position:absolute;left:calc(50% + var(--tx,0px));bottom:-8px;margin-left:-6px;border:6px solid transparent;border-top:10px solid #fff;border-bottom:0}
+.tag .say.pop{animation:saypop .24s cubic-bezier(.2,1.7,.4,1)}
+@keyframes saypop{0%{transform:scale(.3);opacity:0}100%{transform:scale(1);opacity:1}}
+/* 喊出来的台词：方角、加粗、歪一点 */
+.tag .say.shout{border-radius:5px 16px 5px 16px;border-width:3.5px;font-size:17px;font-style:italic;rotate:-2.5deg;padding:8px 15px 7px}
+.tag .say.me{background:#fff3f7}
+.tag .say.me::after{border-top-color:#fff3f7}
+/* 名字只在锁定目标时显示：小一号 */
+.tag .name{font-size:12px;padding:2px 9px;border-width:1.5px;border-radius:8px}
+.tag .hp{margin-top:8px;width:64px}
+#hpname,#sub{display:none}
+/* 拟声字：粗黑描边的斜体大字，重击套一个爆炸框 */
+.bam{font:italic 900 34px/1 "Arial Black","Hiragino Sans","Hiragino Kaku Gothic ProN","PingFang SC","Microsoft YaHei",sans-serif;color:#ffe14a;-webkit-text-stroke:0;text-shadow:none;animation-duration:.55s}
+.bam span{position:relative;-webkit-text-stroke:7px #111;paint-order:stroke fill;text-shadow:3px 4px 0 rgba(17,17,17,.35)}
+.bam.big{font-size:50px;color:#ffcf1f;animation-duration:.75s;padding:0 6px}
+.bam svg{position:absolute;left:-26%;top:-70%;width:152%;height:240%;z-index:-1;overflow:visible}
+.bam.cool{color:#8fe9ff}
+.bam.pink{color:#ffa3bf}
+/* 飘字（少量必要反馈）也用漫画字 */
+.float{font-size:19px;font-style:italic;color:#fff;-webkit-text-stroke:5px #111;paint-order:stroke fill;text-shadow:none}
+.float.small{font-size:15px;color:#fff}
+/* 集中线：黑白相间的放射线，中心留空 */
+#speed{inset:-12%;background:repeating-conic-gradient(from 0deg,rgba(17,17,17,0) 0deg 2.6deg,rgba(17,17,17,.82) 2.9deg 3.5deg,rgba(17,17,17,0) 3.8deg 6.2deg,rgba(255,255,255,.9) 6.5deg 7.3deg,rgba(17,17,17,0) 7.6deg 9.4deg,rgba(17,17,17,.6) 9.6deg 9.9deg,rgba(17,17,17,0) 10.1deg 13deg);
+  -webkit-mask:radial-gradient(ellipse at center,transparent 36%,rgba(0,0,0,.5) 56%,#000 82%);mask:radial-gradient(ellipse at center,transparent 36%,rgba(0,0,0,.5) 56%,#000 82%)}
+/* 招式名大字 */
+#big{font-size:60px;color:#ffcf1f;-webkit-text-stroke:9px #111;paint-order:stroke fill;text-shadow:5px 6px 0 rgba(17,17,17,.35);letter-spacing:4px}
+#combo{font-size:22px;top:64%;-webkit-text-stroke:4px #111;paint-order:stroke fill;text-shadow:none}
+#combo b{font-size:36px}
 </style>
 </head>
 <body>
@@ -153,7 +197,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#000;position:fixed;in
   <div id="ui"></div>
   <div id="speed"></div>
   <div id="alarm"></div>
-  <div id="mission">任务：熬过值班</div>
+  <div id="mission"></div>
   <div id="hint"></div>
   <div id="warn">闪避！</div>
   <div id="combo">连击<b>×0</b></div>
@@ -174,6 +218,6 @@ html,body{margin:0;height:100%;overflow:hidden;background:#000;position:fixed;in
   <div id="intro"><p>白班第 10 个小时。</p><p>护士站的呼叫铃又响了。</p><small>—— 点一下屏幕开始 ——</small></div>
   <div id="load"><div id="loadT">正在进入医院… 0%</div><div class="bar"><i id="loadB"></i></div></div>
 </div>
-<script type="module" src="./game.js?v=610"></script>
+<script type="module" src="./game.js?v=620"></script>
 </body>
 </html>
