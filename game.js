@@ -2,7 +2,7 @@ import * as THREE from './vendor/three.module.js';
 import { GLTFLoader } from './vendor/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from './vendor/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from './vendor/addons/utils/BufferGeometryUtils.js';
-import { toonFrom, addOutline, outlineGroup, toonifyChar, setFace, STYLE, healSeams } from './toon.js?v=620';   // v5 卡通渲染；v6 主角换成自带贴图的 nurse_hy.glb
+import { toonFrom, addOutline, outlineGroup, toonifyChar, setFace, STYLE, healSeams } from './toon.js?v=630';   // v5 卡通渲染；v6 主角换成自带贴图的 nurse_hy.glb
 
 /* ============ 基础 ============ */
 const $ = id => document.getElementById(id);
@@ -76,6 +76,7 @@ function initAudio() {
     const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2600; f.Q.value = 0.6;
     sprayGain = ac.createGain(); sprayGain.gain.value = 0;
     src.connect(f); f.connect(sprayGain); sprayGain.connect(out); src.start();
+    loadSamples();
   } catch (e) { ac = null; }
 }
 function noise(type, f0, f1, vol, dur, q = 1, delay = 0) {
@@ -109,13 +110,39 @@ function vox(f0, pts, dur, vol, o = {}) {
   g.connect(out); osc.start(t); osc.stop(t + dur + 0.03);
   if (o.breath) noise('bandpass', F[0] * 1.8, F[0], vol * o.breath, dur * 0.8, 1.2, o.delay || 0);
 }
-// 每类人物的嗓音：f = 基频（男低女高、老人偏高发颤、大块头最低），fm = 共振峰倍数（女声 / 小个子声道短 → 更亮）
+// v6.3 说话 = 打字机逐字出现 + 每个字一声短促的 blip（动森 / 塞尔达那种「乱语」）：每个角色固定音色和音高，柔和的拨弦 / 元音类短音，和打斗声不是一个体系
+//   f 基频 · w 波形 · h 二次泛音（越大越亮）· husk 气声（沙哑）· v 音量
+const SPEAK = { nurse: { f: 660, w: 'sine', h: 0.3 }, senior: { f: 554, w: 'sine', h: 0.18 }, e1: { f: 784, w: 'triangle', h: 0.5 }, bgf: { f: 622, w: 'sine', h: 0.35 },
+  m1: { f: 330, w: 'triangle', h: 0.15 }, m2: { f: 392, w: 'triangle', h: 0.15 }, e2: { f: 262, w: 'triangle', h: 0.1, husk: 0.25 }, e3: { f: 147, w: 'triangle', h: 0.45, v: 1.25 },
+  patient: { f: 220, w: 'triangle', h: 0.05, husk: 0.7 }, bgm: { f: 294, w: 'triangle', h: 0.12 } };
+const BLIP_STEP = [1, 1, 1.035, 0.966];
+function blip(c, ch, loud) {
+  if (!ac) return;
+  const v = SPEAK[c.kind] || SPEAK.bgm, t = ac.currentTime, f = v.f * (c.pitchK || 1) * BLIP_STEP[ch.charCodeAt(0) & 3];
+  const vol = (loud ? 0.21 : 0.15) * (v.v || 1), dur = loud ? 0.09 : 0.06;
+  const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.005); g.gain.exponentialRampToValueAtTime(0.001, t + dur); g.connect(out);
+  const o = ac.createOscillator(); o.type = v.w; o.frequency.setValueAtTime(f * (loud ? 1.04 : 1.02), t); o.frequency.exponentialRampToValueAtTime(f, t + 0.02); o.connect(g); o.start(t); o.stop(t + dur + 0.02);
+  if (v.h) { const o2 = ac.createOscillator(), g2 = ac.createGain(); o2.type = 'sine'; o2.frequency.value = f * 2; g2.gain.value = v.h * (loud ? 1.3 : 1); o2.connect(g2); g2.connect(g); o2.start(t); o2.stop(t + dur + 0.02); }
+  if (v.husk) noise('bandpass', f * 4, f * 3, vol * v.husk, dur, 1.2);
+}
+// v6.3 采样音效（CC0，见 CREDITS.md）：有采样就播采样，没有（或还没解码完）就回退到合成音
+const SMP_FILES = { punch: ['punch0.mp3', 'punch1.mp3', 'punch2.mp3', 'punch3.mp3'], heavy: ['heavy0.mp3', 'heavy1.mp3', 'heavy2.mp3'], kick: ['kick0.mp3', 'kick1.mp3', 'kick2.mp3'], thump: ['thump0.mp3', 'thump1.mp3'],
+  slam: ['slam0.mp3', 'slam1.mp3'], wood: ['wood0.mp3', 'wood1.mp3', 'wood2.mp3'], block: ['block0.mp3', 'block1.mp3'], step: ['step0.mp3', 'step1.mp3', 'step2.mp3'], grab: ['grab0.mp3', 'grab1.mp3'] };
+const SMP = {};
+function loadSamples() {
+  for (const k in SMP_FILES) SMP_FILES[k].forEach((f, i) => fetch('./assets/sfx/' + f).then(r => r.arrayBuffer()).then(b => new Promise((res, rej) => ac.decodeAudioData(b, res, rej))).then(buf => { (SMP[k] = SMP[k] || [])[i] = buf; }).catch(() => {}));
+}
+function smp(name, vol = 1, rate = 1, delay = 0) {
+  const L = SMP[name]; if (!ac || !L) return false; const b = L[Math.floor(Math.random() * L.length)]; if (!b) return false;
+  const s = ac.createBufferSource(), g = ac.createGain(); s.buffer = b; s.playbackRate.value = rate; g.gain.value = vol; s.connect(g); g.connect(out); s.start(ac.currentTime + delay); return true;
+}
+// 每类人物的嗓音（只用于打斗：受击、发力、被摔飞、倒地）：f = 基频（男低女高、老人偏高发颤、大块头最低），fm = 共振峰倍数（女声 / 小个子声道短 → 更亮）
 const VOICE = { nurse: { f: 330, fm: 1.22 }, senior: { f: 262, fm: 1.18 }, e1: { f: 205, fm: 1.12 }, bgf: { f: 235, fm: 1.15 }, m1: { f: 124, fm: 1 }, m2: { f: 160, fm: 1.05 },
   e2: { f: 138, fm: 1 }, e3: { f: 88, fm: 0.9 }, patient: { f: 152, fm: 1.02, old: 1 }, bgm: { f: 116, fm: 0.98 } };
 function voice(c, type, delay = 0) {
   if (!ac || !c) return;
   const v = VOICE[c.kind] || VOICE.bgm, now = ac.currentTime;
-  if (type === 'grunt' || type === 'talk' || type === 'hmph') { if (c.voxT && now - c.voxT < 0.2) return; }
+  if (type === 'grunt') { if (c.voxT && now - c.voxT < 0.2) return; }
   c.voxT = now;
   const f = v.f * (c.pitchK || 1) * rand(0.96, 1.04), k = v.fm, o = { delay, vib: v.old ? 0.03 : 0, vibF: 9 };
   switch (type) {
@@ -124,14 +151,9 @@ function voice(c, type, delay = 0) {
       vox(f, [[0, 1.5], [1, 0.85]], 0.2, 0.4, { ...o, delay: delay + 0.1, form: [620 * k, 1000 * k], form2: [420 * k, 800 * k] }); break;
     case 'scream': vox(f, [[0, 1.3], [0.25, 2.1], [0.7, 1.9], [1, 1.2]], 0.62, 0.36, { ...o, vib: 0.035, vibF: 11, form: [880 * k, 1450 * k], q: 3 }); break;   // 被摔飞「啊——」
     case 'oof': vox(f, [[0, 1.0], [1, 0.55]], 0.2, 0.4, { ...o, form: [420 * k, 800 * k], breath: 0.5 }); break;                                    // 倒地「呜」
-    case 'hmph': noise('bandpass', 900, 500, 0.1, 0.06, 1.5, delay);                                                                                 // 挑衅「哼」：鼻音，先一口气
-      vox(f, [[0, 1.3], [0.35, 1.38], [1, 0.82]], 0.2, 0.4, { ...o, delay: delay + 0.03, form: [f * 2.1, 1100 * k], q: 5 }); break;      // 第一共振峰跟着基频走：男女声响度一致
-    case 'yell': vox(f, [[0, 1.2], [0.3, 1.6], [1, 1.25]], 0.24, 0.4, { ...o, form: [780 * k, 1350 * k] }); break;                                 // 「喂！」
     case 'hah': vox(f, [[0, 1.5], [1, 1.15]], 0.1, 0.34, { ...o, form: [850 * k, 1400 * k], breath: 0.5 }); break;                                    // 发力「哈」
     case 'eh': vox(f, [[0, 1.0], [1, 1.8]], 0.16, 0.36, { ...o, form: [560 * k, 1700 * k] }); break;                                                 // 被抓住「诶？」
     case 'cough': for (const d of [0, 0.16]) { noise('bandpass', 1500 * k, 700 * k, 0.28, 0.07, 1.4, delay + d); vox(f, [[0, 1.4], [1, 0.9]], 0.07, 0.35, { ...o, delay: delay + d, form: [650 * k, 1300 * k] }); } break;
-    case 'talk': { const n = 2 + Math.floor(Math.random() * 3), V = [[700, 1200], [400, 1900], [500, 900], [320, 2200]];                             // 说话：几个音节的咕哝
-      for (let i = 0; i < n; i++) { const vw = V[Math.floor(Math.random() * 4)]; vox(f * rand(0.92, 1.14), [[0, 1], [1, rand(0.88, 1.08)]], 0.075, 0.22, { ...o, delay: delay + i * 0.09, form: [vw[0] * k, vw[1] * k] }); } break; }
   }
 }
 const sfx = {
@@ -139,24 +161,24 @@ const sfx = {
   // 挥拳破风：普攻短促，重击低而长
   swing: h => noise('bandpass', h ? 380 : 700, h ? 1100 : 1900, h ? 1.2 : 0.8, h ? 0.16 : 0.08, 1.2),
   // 拳肉闷响：低通噪声 + 中频三角波（手机喇叭放不出 100 Hz 以下，所以主体放在 150–350 Hz）+ 一点脆响
-  punch: n => { noise('lowpass', 1100 + (n % 3) * 150, 260, 0.5, 0.07); tone('triangle', 330 + (n % 2) * 40, 150, 0.4, 0.07); tone('sine', 150, 60, 0.45, 0.09); noise('bandpass', 2000, 1400, 0.14, 0.02, 2); },
-  heavy: () => { noise('lowpass', 1400, 160, 0.75, 0.16); tone('triangle', 260, 90, 0.6, 0.16); tone('sine', 110, 40, 0.7, 0.22); noise('bandpass', 2400, 1200, 0.22, 0.03, 2); },
+  punch: n => { if (smp('punch', 0.55, 0.95 + (n % 3) * 0.05)) { tone('sine', 150, 60, 0.3, 0.09); return; } noise('lowpass', 1100 + (n % 3) * 150, 260, 0.5, 0.07); tone('triangle', 330 + (n % 2) * 40, 150, 0.4, 0.07); tone('sine', 150, 60, 0.45, 0.09); noise('bandpass', 2000, 1400, 0.14, 0.02, 2); },
+  heavy: () => { if (smp('heavy', 0.85, rand(0.9, 1.0))) { tone('sine', 110, 40, 0.5, 0.22); return; } noise('lowpass', 1400, 160, 0.75, 0.16); tone('triangle', 260, 90, 0.6, 0.16); tone('sine', 110, 40, 0.7, 0.22); noise('bandpass', 2400, 1200, 0.22, 0.03, 2); },
   // 连环拳：每一拳音高往上爬
-  flurry: i => { noise('lowpass', 1200 + i * 130, 300, 0.6, 0.055); tone('triangle', 300 + i * 36, 170 + i * 18, 0.6, 0.06); noise('bandpass', 2200, 1600, 0.3, 0.018, 2); },
+  flurry: i => { if (smp('punch', 0.45, 1.05 + i * 0.035)) { tone('triangle', 300 + i * 36, 170 + i * 18, 0.2, 0.05); return; } noise('lowpass', 1200 + i * 130, 300, 0.6, 0.055); tone('triangle', 300 + i * 36, 170 + i * 18, 0.6, 0.06); noise('bandpass', 2200, 1600, 0.3, 0.018, 2); },
   // 破防 / 拍开的脆响
   clap: () => { noise('bandpass', 2200, 1400, 1.4, 0.07, 2); noise('highpass', 3400, 2600, 0.3, 0.03); tone('triangle', 1400, 700, 0.3, 0.05); },
   // 寸劲重低音
   cun: () => { tone('sine', 95, 28, 0.9, 0.7); tone('triangle', 210, 60, 0.6, 0.3); noise('lowpass', 800, 90, 0.85, 0.35); noise('bandpass', 2200, 900, 0.2, 0.05, 2); },
-  slam: () => { noise('lowpass', 900, 100, 0.95, 0.4); tone('sine', 100, 30, 0.9, 0.5); tone('triangle', 230, 70, 0.6, 0.3); noise('bandpass', 2600, 1300, 0.18, 0.1, 3, 0.06); },
-  thump: () => { noise('lowpass', 600, 110, 0.5, 0.2); tone('triangle', 200, 80, 0.4, 0.18); tone('sine', 90, 40, 0.4, 0.2); },
+  slam: () => { if (smp('slam', 1.0, 0.8)) { smp('kick', 0.8, 0.7); tone('sine', 100, 30, 0.8, 0.5); noise('lowpass', 500, 90, 0.5, 0.35); return; } noise('lowpass', 900, 100, 0.95, 0.4); tone('sine', 100, 30, 0.9, 0.5); tone('triangle', 230, 70, 0.6, 0.3); noise('bandpass', 2600, 1300, 0.18, 0.1, 3, 0.06); },
+  thump: () => { if (smp('thump', 0.9, rand(0.85, 1))) { tone('sine', 90, 40, 0.35, 0.2); return; } noise('lowpass', 600, 110, 0.5, 0.2); tone('triangle', 200, 80, 0.4, 0.18); tone('sine', 90, 40, 0.4, 0.2); },
   warn: () => { tone('triangle', 880, 880, 0.1, 0.08); tone('triangle', 1175, 1175, 0.1, 0.1, 0.09); },
   ding: () => { tone('sine', 1320, 1320, 0.2, 0.7); tone('sine', 1056, 1056, 0.2, 0.9, 0.28); },
   // 木人桩「笃笃」：短促的木鱼声
-  wood: n => { tone('triangle', 620 - (n % 3) * 70, 420, 0.5, 0.05); tone('sine', 310, 250, 0.4, 0.07); noise('bandpass', 1100, 800, 0.5, 0.035, 6); },
-  kick: big => { noise('lowpass', big ? 900 : 700, 140, big ? 0.9 : 0.75, big ? 0.16 : 0.12); tone('triangle', big ? 240 : 280, 90, 0.5, 0.13); tone('sine', 120, 42, 0.7, 0.14); noise('bandpass', 1800, 1000, big ? 0.3 : 0.18, 0.03, 2); },
-  block: () => { noise('bandpass', 2800, 1900, 0.3, 0.05, 3); tone('triangle', 1250, 640, 0.16, 0.06); tone('sine', 220, 120, 0.4, 0.08); },
+  wood: n => { if (smp('wood', 0.75, 1.0 + (n % 3) * 0.06)) return; tone('triangle', 620 - (n % 3) * 70, 420, 0.5, 0.05); tone('sine', 310, 250, 0.4, 0.07); noise('bandpass', 1100, 800, 0.5, 0.035, 6); },
+  kick: big => { if (smp('kick', big ? 0.9 : 0.7, big ? 0.88 : 1.04)) { tone('sine', 120, 42, big ? 0.6 : 0.4, 0.14); if (big) smp('heavy', 0.5, 0.8); return; } noise('lowpass', big ? 900 : 700, 140, big ? 0.9 : 0.75, big ? 0.16 : 0.12); tone('triangle', big ? 240 : 280, 90, 0.5, 0.13); tone('sine', 120, 42, 0.7, 0.14); noise('bandpass', 1800, 1000, big ? 0.3 : 0.18, 0.03, 2); },
+  block: () => { if (smp('block', 0.5, rand(1.05, 1.2))) { tone('sine', 220, 120, 0.3, 0.08); return; } noise('bandpass', 2800, 1900, 0.3, 0.05, 3); tone('triangle', 1250, 640, 0.16, 0.06); tone('sine', 220, 120, 0.4, 0.08); },
   // 过肩摔三段：抓（布料一紧）→ 起（由低到高的风声 + 上扬的劲）→ 落地用 slam
-  grab: () => { noise('bandpass', 1300, 600, 0.7, 0.09, 1); tone('triangle', 220, 150, 0.4, 0.08); },
+  grab: () => { if (smp('grab', 0.9, 1.1)) { tone('triangle', 220, 150, 0.25, 0.08); return; } noise('bandpass', 1300, 600, 0.7, 0.09, 1); tone('triangle', 220, 150, 0.4, 0.08); },
   lift: () => { noise('bandpass', 300, 1500, 0.9, 0.34, 1.5); tone('triangle', 150, 340, 0.3, 0.32); },
   // 闪避风声：一进一出
   dodge: () => { noise('bandpass', 500, 2000, 0.6, 0.12, 1.3); noise('bandpass', 2000, 700, 0.4, 0.14, 1.3, 0.1); },
@@ -166,6 +188,13 @@ const sfx = {
   clatter: () => { noise('bandpass', 2400, 1300, 1.2, 0.12, 3); tone('triangle', 900, 500, 0.12, 0.05); },
   hiss: () => { noise('bandpass', 2800, 1100, 0.9, 0.38, 1.2); },                       // 烟头被喷灭「嗤——」
   alarm: () => { for (let i = 0; i < 8; i++) tone('triangle', i % 2 ? 620 : 830, i % 2 ? 620 : 830, 0.16, 0.3, i * 0.32); },
+  // v6.3 结尾过场：人群跑过来的脚步轰隆 / 定格的一声「锵」/ 大回旋踢的破风 / 人飞走变成星星的「叮」
+  stampede: () => { if (SMP.step) { for (let i = 0; i < 22; i++) { const d = i * 0.08 + Math.random() * 0.03; smp('step', 0.2 + i * 0.015, rand(0.8, 1.1), d); if (i % 3 === 0) tone('sine', 110, 55, 0.2 + i * 0.012, 0.09, d); } return; } for (let i = 0; i < 16; i++) { const d = i * 0.105 + Math.random() * 0.03, v = 0.2 + i * 0.022; noise('lowpass', 420, 120, v, 0.09, 1, d); tone('sine', 120, 60, v * 0.8, 0.08, d); } },
+  sting: () => { noise('bandpass', 3000, 1800, 0.5, 0.05, 2); tone('triangle', 1480, 1480, 0.2, 0.5); tone('triangle', 1976, 1976, 0.12, 0.6, 0.02); tone('sine', 196, 98, 0.5, 0.35); },
+  bigswing: () => { noise('bandpass', 260, 1900, 1.3, 0.3, 1.1); noise('bandpass', 1900, 500, 0.7, 0.22, 1.2, 0.24); },
+  boom: () => { smp('heavy', 1.0, 0.62); smp('slam', 0.9, 0.6, 0.03); tone('sine', 82, 24, 1.0, 1.1); tone('triangle', 180, 45, 0.7, 0.5); noise('lowpass', 1200, 70, 1.0, 0.7); noise('bandpass', 2600, 900, 0.3, 0.12, 2); noise('lowpass', 500, 90, 0.5, 0.9, 1, 0.25); },
+  twinkle: i => { tone('sine', 1760 + i * 180, 1760 + i * 180, 0.1, 0.35); tone('sine', 2637 + i * 180, 2637 + i * 180, 0.05, 0.4, 0.04); },
+  stamp: () => { noise('lowpass', 700, 120, 0.7, 0.14); tone('sine', 130, 55, 0.6, 0.16); tone('triangle', 660, 660, 0.12, 0.6, 0.05); tone('triangle', 990, 990, 0.08, 0.7, 0.07); },
   spray: on => { if (ac && sprayGain) sprayGain.gain.setTargetAtTime(on ? 0.2 : 0, ac.currentTime, 0.04); },
 };
 // 自测用：把某个音效离线渲染出来量峰值 / 均方根 / 高频占比（tools/shots_v62.mjs audio）
@@ -708,11 +737,24 @@ function makeTag(name) {
   t.name.textContent = name; return t;
 }
 const subEl = $('sub');
-// v6.2：台词 = 头顶的漫画对白框（白底黑粗边、尖角指向说话人），带感叹号的用「喊」的框；同时配一声非语言的嗓音
+// v6.2：台词 = 头顶的漫画对白框（白底黑粗边、尖角指向说话人），带感叹号的用「喊」的框
+// v6.3：字一个一个打出来，每个字一声 blip（见 SPEAK）；喊话 = 字更大、出得更快、音更重。tone 传 null = 不出声（咳嗽之类另有音效）
+const PUNCT = /[\s，。！？!?…、～~—「」：:·.,（）()]/;
 function say(c, text, dur = 2.2, tone = 'talk') {
   c.sayT = dur;
-  if (c.tag) { const el = c.tag.say; el.textContent = text; el.className = 'say' + (c === P ? ' me' : '') + (/[！!]/.test(text) ? ' shout' : ''); void el.offsetWidth; el.classList.add('pop'); }
-  if (tone) voice(c, tone);
+  if (!c.tag) return;
+  const el = c.tag.say, shout = /[！!]/.test(text);
+  el.className = 'say' + (c === P ? ' me' : '') + (shout ? ' shout' : '');
+  el.innerHTML = '<span></span><span class="un"></span>'; el.lastChild.textContent = text;         // 没出的字先占位（透明），对白框大小不跳
+  c.typ = { text, i: 0, t: 1, cps: shout ? 32 : 19, shout, snd: tone !== null };
+  void el.offsetWidth; el.classList.add('pop');
+}
+function typeTick(c, dt) {
+  const y = c.typ, el = c.tag.say; if (!el.firstChild || el.childNodes.length < 2) { c.typ = null; return; }
+  y.t += dt * y.cps; let n = 0; const i0 = y.i;
+  while (y.i < y.text.length && y.t >= 1) { y.t -= 1; const ch = y.text[y.i++]; if (PUNCT.test(ch)) y.t -= /[，。！？!?…]/.test(ch) ? 1.5 : 0; else if (y.snd && n++ < 1) blip(c, ch, y.shout); }
+  if (y.i !== i0) { el.firstChild.textContent = y.text.slice(0, y.i); el.lastChild.textContent = y.text.slice(y.i); }
+  if (y.i >= y.text.length) c.typ = null;
 }
 const dist = (a, b) => Math.hypot(a.g.position.x - b.g.position.x, a.g.position.z - b.g.position.z);
 const faceTo = (a, b) => Math.atan2(b.g.position.x - a.g.position.x, b.g.position.z - a.g.position.z);
@@ -819,6 +861,8 @@ function animate(c, dt, snap = false) {
     _v1.set(0, 1, 0); rotWorld(c.b.spine1, _v1, sway + c.lookY * 0.2); rotWorld(c.b.neck, _v1, c.lookY * 0.65 - sway * 0.5);
     rotWorld(c.b.neck, _ax, Math.sin(time * 0.9 + c.ph * 2.3) * 0.03);
   }
+  if (c.tuck > 0.002) { const k = c.tuck; rotWorld(c.b.lUp, _ax, -0.95 * k); rotWorld(c.b.lLeg, _ax, 1.65 * k); rotWorld(c.b.rUp, _ax, -0.55 * k); rotWorld(c.b.rLeg, _ax, 1.25 * k); rotWorld(c.b.neck, _ax, 0.25 * k); }
+  if (c.armUp > 0.002) { const k = c.armUp; rotWorld(c.b.lArm, _ax, -2.3 * k); rotWorld(c.b.rArm, _ax, -1.7 * k); rotWorld(c.b.lFore, _ax, -0.5 * k); }                     // 手臂甩过头顶（被摔在空中）   // v6.3 腾空蜷身：收大腿、屈膝、低头（两腿不对称）
   if (c.kneel > 0.002) { const k = c.kneel; rotWorld(c.b.lUp, _ax, -1.45 * k); rotWorld(c.b.lLeg, _ax, 1.45 * k); rotWorld(c.b.rUp, _ax, 0.12 * k); rotWorld(c.b.rLeg, _ax, 1.5 * k); }   // 单膝跪
   for (const [ik, side, arm, fore, hand] of [[c.ikL, 1, c.b.lArm, c.b.lFore, c.b.lHand], [c.ikR, -1, c.b.rArm, c.b.rFore, c.b.rHand]]) {
     ik.w += (ik.tw - ik.w) * (1 - Math.exp(-16 * dt));
@@ -879,9 +923,9 @@ function ringFx(x, y, z, size = 0.55, color = 0xfff1b8, life = 0.22) {
   const r = rings[ringI = (ringI + 1) % rings.length];
   r.m.material.color.setHex(color); r.m.position.set(x, y, z); r.life = r.max = life; r.s1 = size; r.m.visible = true; r.m.scale.setScalar(0.05);
 }
-// v6.2 拟声字：按招式挑字（日漫的ドン/バキ + 中文「咚！」「啪！」），重击带爆炸框
-const WORDS = { punch: ['啪！', 'パン！', '砰！', 'POW!'], heavy: ['咚！', 'ドン！', 'BAM!'], kick: ['バキ！', '嘭！', 'WHAM!'], block: ['铛！', 'ガキン！'], dodge: ['唰！', 'シュッ！'],
-  slam: ['ドーン!!', '轰！！'], hurt: ['哎哟！', '痛っ！'], wood: ['笃！', 'コン！'], hiss: ['嗤！', 'ジュッ！'] };
+// v6.3 拟声字：全部中文（咚！啪！砰！咔！唰！轰！），重击带爆炸框
+const WORDS = { punch: ['啪！', '砰！', '咚！', '哒！'], heavy: ['咚！！', '嘭！', '轰！'], kick: ['嘭！', '咔！', '砰！！'], block: ['铛！', '锵！'], dodge: ['唰！', '嗖！'],
+  slam: ['轰！！', '咚——！'], hurt: ['哎哟！', '疼！'], wood: ['笃！', '咚！'], hiss: ['嗤——', '滋！'] };
 const BURST = (() => { let d = ''; const n = 14; for (let i = 0; i < n * 2; i++) { const a = i / (n * 2) * Math.PI * 2, r = i % 2 ? 30 + (i * 7 % 5) : 47 + (i * 5 % 4); d += (i ? 'L' : 'M') + (50 + Math.cos(a) * r * 1.02).toFixed(1) + ' ' + (50 + Math.sin(a) * r * 0.8).toFixed(1); }
   return `<svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="${d}Z" fill="#fff" stroke="#111" stroke-width="2.6" stroke-linejoin="miter"/></svg>`; })();
 let bamN = 0;
@@ -908,14 +952,16 @@ function bigText(t) { bigEl.textContent = t; bigEl.classList.remove('on'); void 
 const missionEl = $('mission');
 let hintObj = '', hintT = 0, stuckT = 0, missionT = 0;
 function showHint(d) { hintT = d; hintEl.classList.toggle('on', d > 0 && !!hintObj); if (d > 0) { hintEl.classList.remove('pop'); void hintEl.offsetWidth; hintEl.classList.add('pop'); } }
-function setHint(t) { if (hintObj === t) return; hintObj = t; hintEl.textContent = t; stuckT = 0; showHint(t ? 4.5 : 0); }
+function setHint(t) { if (hintObj === t) return; hintObj = t; hintEl.textContent = t; stuckT = 0; showHint(t ? 5 : 0); }
 function setMission(t) { missionEl.textContent = t; missionT = 3.6; missionEl.classList.add('on'); }
 const progress = () => { stuckT = 0; };
 function uiTick(rdt) {
-  if (!started || frozen) return;
+  if (!started || frozen || cutOn || cutOn) return;
   if (missionT > 0) { missionT -= rdt; if (missionT <= 0) missionEl.classList.remove('on'); }
-  if (hintT > 0) { hintT -= rdt; if (hintT <= 0) hintEl.classList.remove('on'); }
-  else if (hintObj) { stuckT += rdt; if (stuckT > 8) { stuckT = 0; showHint(4); } }
+  if (hintT > 0) { hintT -= rdt; if (hintT <= 0) { hintEl.classList.remove('on'); if (hintEl.textContent !== hintObj) hintEl.textContent = hintObj; } }
+  else if (hintObj) { stuckT += rdt; if (stuckT > 8) {                       // v6.3：卡住 8 秒再提示一次；目标还远就加一句怎么找
+    stuckT = 0; const far = markTarget && P && Math.hypot(markTarget.position.x - P.g.position.x, markTarget.position.z - P.g.position.z) > 5;
+    hintEl.textContent = hintObj + (far ? ' · 跟着黄色箭头走' : ''); showHint(4); } }
 }
 let shake = 0, hitstop = 0, slowT = 0, slowK = 1, camZoom = 0;
 let orbT = 0, orbDur = 1, comboZ = 0;
@@ -957,7 +1003,7 @@ function bindBtn(el, down, up) {
   ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => el.addEventListener(n, u));
 }
 // v6 手游布局：右下大【普攻】+ 弧形 3 技能 + 【闪避】；电脑 WASD 移动 · J 普攻 · U/I/O 技能 · 空格闪避 · E 灭火器
-const bAtk = $('bAtk'), bS1 = $('bS1'), bS2 = $('bS2'), bS3 = $('bS3'), bDodge = $('bDodge'), bUse = $('bUse'), bUseT = $('bUseT');
+const bAtk = $('bAtk'), bS1 = $('bS1'), bS2 = $('bS2'), bS3 = $('bS3'), bDodge = $('bDodge'), bUse = $('bUse'), appEl = app;
 const CD = { s1: 0, s2: 0, s3: 0, dodge: 0 }, CDM = { s1: 2.2, s2: 6, s3: 8, dodge: 1.1 };      // 剩余冷却 / 本次冷却总长（秒）
 const setCd = (k, v) => { CD[k] = v; CDM[k] = v; };
 for (const [el, k] of [[bS1, 's1'], [bS2, 's2'], [bS3, 's3'], [bDodge, 'dodge']]) { el._k = k; el._cd = el.querySelector('.cd'); el._t = el.querySelector('.cd b'); }
@@ -986,7 +1032,7 @@ let P, e1, m1, m2, e2, e3, grandpa, senior, cig, ext;
 const enemies = [], crowd = [], walkers = [], sitters = [];
 let attacker = null;                           // 同一时间只有一个敌人出手
 let extAvailable = false, holding = false, spraying = false, useHeld = false;
-let time = 0, started = false, frozen = false, alarmOn = false;
+let time = 0, started = false, frozen = false, alarmOn = false, cutOn = false, cutPhase = '', rtime = 0;   // cutOn：结尾过场，玩家不再可操作
 const PD = 0.26;                               // 一拳 0.26 s（动捕原速）；连到第 3 拳以后提速到 0.19 s
 const comboEl = $('combo'), comboB = comboEl.querySelector('b'), warnEl = $('warn');
 const HITTABLE = { fight: 1, windup: 1, strike: 1, stagger: 1, stun: 1, block: 1, kneel: 1 };
@@ -1003,7 +1049,7 @@ function showCombo() {
 }
 // 普攻：连点（或按住）打 4 段连招，第 4 段是重击；停手 0.55 s 连招段数归零
 function punchDown() {
-  if (!started || frozen) return;
+  if (!started || frozen || cutOn) return;
   P.held = true; P.heldT = 0; P.queue = Math.min(P.queue + 1, 2);
 }
 function punchUp() { if (P) P.held = false; }
@@ -1030,10 +1076,10 @@ function punchLand() {
   hitDummy(kind);
 }
 // —— 技能 1【踢】：点一下 = 前蹬；按住 0.3 s = 回旋踢（伤害高、踢得远）；对倒地的人自动变补踢 ——
-function kickDown() { if (!started || frozen || CD.s1 > 0 || P.flurry) return; P.kHold = true; P.kHoldT = 0; }   // v6.1：连环拳期间不收【踢】的输入，免得把收尾寸劲打断
+function kickDown() { if (!started || frozen || cutOn || CD.s1 > 0 || P.flurry) return; P.kHold = true; P.kHoldT = 0; }   // v6.1：连环拳期间不收【踢】的输入，免得把收尾寸劲打断
 function kickUp() { if (!P || !P.kHold) return; P.kHold = false; doKick(false); }
 function doKick(round = false) {
-  if (!started || frozen || P.state !== 'free' || P.stun > 0 || CD.s1 > 0 || P.dodgeT > 0 || P.flurry) return false;
+  if (!started || frozen || cutOn || P.state !== 'free' || P.stun > 0 || CD.s1 > 0 || P.dodgeT > 0 || P.flurry) return false;
   setCd('s1', round ? 3.2 : 2.2);
   const ty = round ? 'side' : 'front';
   if (P.kickT > 0 || P.punchT > 0) { P.kickQ = ty; return true; }
@@ -1067,7 +1113,7 @@ function hitEnemy(e, dmg, kind) {
   const dx = e.g.position.x - P.g.position.x, dz = e.g.position.z - P.g.position.z, d = Math.hypot(dx, dz) || 1, nx = dx / d, nz = dz / d;
   const isKick = kind === 'front' || kind === 'side' || kind === 'low', down = grounded(e);
   // 格挡：约 20% 概率举手架住（每秒最多判一次），之后的拳脚全被弹开，要先拍手破防
-  if (e.state === 'fight' && !e.noBlock && e.blockCd <= 0) { e.blockCd = 0.9; if (Math.random() < 0.2) { e.state = 'block'; e.t = 0; voice(e, 'hmph'); if (!P.blockTip) { P.blockTip = true; floatText(e.g.position, e.headH + 0.15, '格挡 →【踢】破防'); } } }
+  if (e.state === 'fight' && !e.noBlock && e.blockCd <= 0) { e.blockCd = 0.9; if (Math.random() < 0.2) { e.state = 'block'; e.t = 0; if (!P.blockTip) { P.blockTip = true; floatText(e.g.position, e.headH + 0.15, '格挡 → 🦵 踢破防'); } } }
   if (e.state === 'block' && (isKick || kind === 'biu')) {                                  // v6：踢和第 4 段重击能破防
     e.state = 'stagger'; e.t = 0; e.lean = 0.5; sfx.clap(); P.counterT = Math.max(P.counterT, 2.5); bamText(e.g.position.x, e.headH + 0.2, e.g.position.z, true, '破防！');
   }
@@ -1120,11 +1166,11 @@ function tryWindup(e) {
   if (!e.atkFixed) e.atk = Math.random() < 0.5 ? 'push' : 'swing';
   attacker = e; e.state = 'windup'; e.wt = e.firstWind || 0.5; e.firstWind = 0; e.struck = false;
   { const cl = e.atk === 'push' ? 'push' : 'swing'; playOne(e, cl, { ts: ANIM.meta[cl].hit / (e.wt + 0.12), states: ['windup', 'strike'], fadeIn: 0.12 }); }   // 动捕：推 / 抡拳，命中帧对到判定时刻
-  e.poise = Math.round(rand(9, 13)); sfx.warn(); voice(e, 'hmph');
+  e.poise = Math.round(rand(9, 13)); sfx.warn();
 }
 // —— 【闪避】：向摇杆方向滑步（不推摇杆就向后撤），0.42 s 无敌；对方出手前摇时闪 = 完美闪避，对方露破绽、伤害 ×2 ——
 function doDodge() {
-  if (!started || frozen || P.state !== 'free' || P.stun > 0 || CD.dodge > 0) return false;
+  if (!started || frozen || cutOn || P.state !== 'free' || P.stun > 0 || CD.dodge > 0) return false;
   if (holding) dropExt();
   setCd('dodge', 1.1);
   refundFlurry();
@@ -1156,7 +1202,7 @@ function hurtPlayer(e) {
 function refundFlurry() { if (P.flurry && CD.s2 > 1.5) setCd('s2', 1.5); }
 // —— 技能 2【连环拳】：1 秒内 7 下快拳，最后接一记寸劲把人打飞 ——
 function doFlurry() {
-  if (!started || frozen || P.state !== 'free' || P.stun > 0 || CD.s2 > 0 || P.dodgeT > 0) return false;
+  if (!started || frozen || cutOn || P.state !== 'free' || P.stun > 0 || CD.s2 > 0 || P.dodgeT > 0) return false;
   if (holding) dropExt();
   setCd('s2', 6); P.flurry = true; P.flurryN = 7; P.flurryUsed = (P.flurryUsed || 0) + 1; P.fightT = 3; P.kickQ = null; P.queue = 0;
   voice(P, 'hah');
@@ -1193,10 +1239,10 @@ function updateCun(dt) {
 }
 // —— 过肩摔 ——
 function doGrab() {
-  if (!started || frozen || P.state !== 'free' || P.stun > 0 || CD.s3 > 0 || P.dodgeT > 0) return;
+  if (!started || frozen || cutOn || P.state !== 'free' || P.stun > 0 || CD.s3 > 0 || P.dodgeT > 0) return;
   const e = nearestEnemy(1.9);
   if (!e) { floatText(P.g.position, P.headH, '贴近才能摔', 'small'); return; }
-  if (e.finisher === 'throw' && e.hp > e.maxHp * 0.4) { floatText(e.g.position, e.headH + 0.1, '还摔不动！', 'small'); voice(e, 'hmph'); return; }
+  if (e.finisher === 'throw' && e.hp > e.maxHp * 0.4) { floatText(e.g.position, e.headH + 0.1, '还摔不动！', 'small'); return; }
   if (holding) dropExt();
   if (attacker === e) attacker = null;
   refundFlurry(); setCd('s3', 8); P.flurry = false; P.flurryN = 0; P.kickQ = null; P.kHold = false;
@@ -1208,7 +1254,8 @@ function doGrab() {
   P.face = Math.atan2(dx, dz); e.from = ep.clone(); e.yaw0 = e.face;
   e.final = e.finisher === 'throw';
   P.shift0 = pp.clone(); P.shift1 = pp.clone();
-  e.ang0 = Math.atan2(-dx, -dz) + Math.PI; e.r0 = Math.max(d, 0.5);                           // v6.1：对方相对主角的方位 / 距离（抓住后绕到她背后）
+  e.thR = 0.55 + (e.s > 1.08 ? 0.05 : 0); e.thHip = e.thHip || new V3(); e.thPin = 0; e.tuck = 0;       // v6.3：背对背站定时两人中心距 0.55–0.6 m，躯干之间留缝
+  e.ang0 = Math.atan2(-dx, -dz) + Math.PI; e.r0 = Math.max(d, e.thR);                           // v6.1：对方相对主角的方位 / 距离（抓住后绕到她背后）
   if (e.final) { e.land = new V3(BED.x - 0.05, 0.6, BED.z[1]); e.landYaw = -Math.PI / 2; P.throwDur = 1.15; e.arc = 0.45; }
   else {
     // 防穿模：先看身后 2.5 m 有没有墙/家具；被挡就换方向（左右 → 斜前 → 正前），哪边都挤就先往空地挪半步再摔
@@ -1226,6 +1273,8 @@ function doGrab() {
     e.landYaw = layYaw(e.land.x, e.land.z, ll < 1.15 ? lu + Math.PI / 2 : lu); P.throwDur = 1.0; e.arc = 0.1;      // 落点被挤到身边：横着躺
   }
   P.face0 = P.face; P.face1 = Math.atan2(e.land.x - P.shift1.x, e.land.z - P.shift1.z);
+  { const o = e.lieHip || _v1.set(0, 0.12, 0), f = e.landYaw;                                     // v6.3：落地那一刻胯骨该在的位置 = 躺姿（倒地剪辑最后一帧）的胯骨位置 → 落地不用再切姿势
+    e.landHip = new V3(e.land.x + o.x * Math.cos(f) + o.z * Math.sin(f), e.land.y + (e.land.y > 0 ? 0.08 : 0) + o.y, e.land.z - o.x * Math.sin(f) + o.z * Math.cos(f)); }
   slow(0.4, 1.1); orbit(0.9); sfx.grab(); voice(e, 'eh'); e.thLift = false; progress();
 }
 // 沿某方向能走多远不碰到东西（半径 r 的圆，步长 0.15）
@@ -1236,43 +1285,52 @@ function layYaw(x, z, pref) {
   return pref;
 }
 // v6.1 重做：三段式过肩摔，全程两人身体不重叠
-//   ① 抓住（0–TA）：主角转身背对对方，对方沿圆弧被拉到她背后、贴背（两人中心距 0.44），不从她身体里穿过去
+//   ① 抓住（0–TA）：主角转身背对对方，对方沿圆弧被拉到她背后（两人中心距 0.55，躯干之间留缝），不从她身体里穿过去
 //   ② 背起（TA–TB）：对方的胯沿她的背升到头顶上方，身体前翻到接近水平横在她肩上；她弯腰顶起
 //   ③ 摔出（TB–1）：胯沿抛物线越过她落到身前 1.25 m 以外，继续前翻到仰面着地（头朝她、脚朝外）
-// 位置按「胯」来摆：rig 的转轴就在胯上，ep.y = 胯高 − PIV
-const TH_A = 0.3, TH_B = 0.56, THROW_LOW = ['head', 'spine2', 'lLeg', 'rLeg', 'lFoot', 'rFoot'];
+// v6.3 姿势过渡：被摔的人不再是「站姿整体转」——
+//   背起时收腿、屈膝、含胸（蜷）；过肩那一下身体水平、蜷着搭在她肩上；下落前半程腿甩直、挺腰（弓），
+//   同时把动捕「倒地」最后一帧（仰躺）按权重混进来，rig 的整体转角相应补偿（总朝向 = rig 转角 − 躺姿自带的 90°），
+//   到落地前躺姿权重 = 1、rig 转满一圈 = 0 → 和落地后的躺姿完全是同一个姿势，没有瞬切。
+// 位置按「胯骨」来钉：每帧动画算完后把胯骨对到轨迹点上（throwPin），混入躺姿、蜷身都不会让人偏离轨迹
+const TH_A = 0.3, TH_B = 0.56, THROW_LOW = ['head', 'spine2', 'hips', 'lLeg', 'rLeg', 'lFoot', 'rFoot', 'lHand', 'rHand'];
 function updateThrow(dt) {
   const e = P.throwE, pp = P.g.position, ep = e.g.position; P.throwT += dt;
   const t = Math.min(P.throwT / P.throwDur, 1), kA = ease(clamp(t / TH_A, 0, 1));
   pp.x = lerp(P.shift0.x, P.shift1.x, kA); pp.z = lerp(P.shift0.z, P.shift1.z, kA);
   P.face = lerpAngle(P.face0, P.face1, kA);
   if (t >= TH_A && !e.thLift) { e.thLift = true; sfx.lift(); voice(P, 'hah'); voice(e, 'scream', 0.08); }      // v6.2：背起的一瞬间
-  const ux = Math.sin(P.face1), uz = Math.cos(P.face1), hip0 = e.PIV, backR = 0.47, landH = e.land.y + 0.17;
-  // 高度按对方「胯骨」的实际位置来控（不同体型、不同姿势下胯骨和转轴差得不一样）：过顶时胯骨比主角的头高 0.5 m，胸口刚好从她头上掠过
-  const boneY = wpos(e.b.hips, _v2).y, off = boneY - (ep.y + hip0), top = wpos(P.b.head, _v2).y + 0.5;
-  let hx, hy, hz, pitch, yaw, byBone = true;
+  const ux = Math.sin(P.face1), uz = Math.cos(P.face1), hip0 = e.PIV, backR = e.thR, H = e.thHip;
+  // 过顶高度：胯骨比主角的头高 0.58 m，胸口和头从她头上掠过
+  const top = wpos(P.b.head, _v2).y + 0.58;
+  let pitch, yaw, w = 0, tuck = 0, bend = 0, arch = 0, pin = 0, clear = 0, arm = 0;
   if (t < TH_A) {
     const a = lerpAngle(e.ang0, P.face1 + Math.PI, kA), r = lerp(e.r0, backR, kA);
-    hx = pp.x + Math.sin(a) * r; hz = pp.z + Math.cos(a) * r; hy = hip0; byBone = false; e.thY0 = boneY; pitch = 0.06 * kA; yaw = lerpAngle(e.yaw0, P.face1, kA);
+    ep.set(pp.x + Math.sin(a) * r, 0, pp.z + Math.cos(a) * r); pitch = 0.1 * kA; yaw = lerpAngle(e.yaw0, P.face1, kA); bend = 0.1 * kA;
+    e.thY0 = wpos(e.b.hips, _v2).y;
   } else if (t < TH_B) {
     const k = (t - TH_A) / (TH_B - TH_A), off = lerp(-backR, -0.1, k * k * k);
-    hx = pp.x + ux * off; hz = pp.z + uz * off; hy = lerp(e.thY0, top, Math.sin(k * Math.PI / 2)); pitch = lerp(0.06, 1.62, k * k); yaw = P.face1;
+    H.set(pp.x + ux * off, lerp(e.thY0, top, Math.sin(k * Math.PI / 2)), pp.z + uz * off);
+    pitch = lerp(0.1, 1.62, k * k); yaw = P.face1; pin = clamp(k / 0.25, 0, 1);
+    tuck = ease(clamp((k - 0.3) / 0.7, 0, 1)); bend = lerp(0.1, 0.36, ease(k));                               // 离地就开始收腿、含胸
+    if (!e.final) { _v1.set(H.x, 0, H.z); moveBody(_v1, 0, 0, 0.3); H.x = _v1.x; H.z = _v1.z; }
   } else {
-    const k = (t - TH_B) / (1 - TH_B), kh = 1 - (1 - k) * (1 - k), sx = pp.x - ux * 0.1, sz = pp.z - uz * 0.1;      // 水平先快后慢：先越过她的头，再往下掉
-    hx = lerp(sx, e.land.x, kh); hz = lerp(sz, e.land.z, kh);
-    hy = top + (landH - top) * (e.final ? k * k * k : k * k) + Math.sin(k * Math.PI) * e.arc;
-    pitch = lerp(1.62, Math.PI * 1.5, Math.pow(k, 1.25)); yaw = lerpAngle(P.face1, e.landYaw, ease(k));
+    const k = (t - TH_B) / (1 - TH_B), kh = 1 - (1 - k) * (1 - k), sx = pp.x - ux * 0.1, sz = pp.z - uz * 0.1, L = e.landHip;      // 水平先快后慢：先越过她的头，再往下掉
+    H.set(lerp(sx, L.x, kh), top + (L.y - top) * (e.final ? k * k * k : k * k) + Math.sin(k * Math.PI) * e.arc, lerp(sz, L.z, kh));
+    w = ease(clamp((k - 0.25) / 0.6, 0, 1));                                                        // 躺姿权重：下落 25% 起混入，85% 时已是完整的仰躺
+    pitch = lerp(1.62, Math.PI * 1.5, 1 - Math.pow(1 - k, 1.6)) + w * Math.PI / 2;       // 翻转先快后慢：离开她肩膀时已经在转，下落过半背已朝下；                         // rig 转角补上躺姿自带的后仰
+    tuck = 1 - ease(clamp(k / 0.85, 0, 1)); bend = 0.36 * (1 - ease(clamp(k / 0.4, 0, 1))); arm = Math.sin(clamp(k / 0.85, 0, 1) * Math.PI) * 0.8;          // 过肩后腿甩直
+    arch = Math.sin(clamp((k - 0.15) / 0.65, 0, 1) * Math.PI) * 0.32;                               // 中段挺腰（弓），落地前收平
+    yaw = lerpAngle(P.face1, e.landYaw, ease(k)); pin = 1; clear = 1 - ease(clamp((k - 0.7) / 0.3, 0, 1));
+    if (!e.final && clear > 0) { _v1.set(H.x, 0, H.z); moveBody(_v1, 0, 0, 0.3); H.x = lerp(H.x, _v1.x, clear); H.z = lerp(H.z, _v1.z, clear); }      // 夹紧：被摔的人不进墙、不进家具
+    if (!e.one || e.one.name !== 'fall') playOne(e, 'fall', { at: 1, hold: true, fadeIn: 1e6 });
+    e.ow.fall = w;
   }
-  if (!e.final) { _v1.set(hx, 0, hz); moveBody(_v1, 0, 0, 0.3); hx = _v1.x; hz = _v1.z; }      // 全程夹紧：被摔的人不进墙、不进家具
-  // 下落时身体是整个转过来的，蜷着的腿 / 头可能比胯先碰地：按上一帧最低的骨骼把人垫起来，不扎进地板 / 床面
-  if (byBone && t > TH_B) {
-    const fl = e.land.y > 0 && t > 0.8 ? e.land.y : 0; let low = 9;
-    for (const bn of THROW_LOW) { const y = wpos(e.b[bn], _v2).y; if (y < low) low = y; }
-    e.thUp = Math.max(0, (e.thUp || 0) + (fl + 0.06 - low));
-  } else e.thUp = 0;
-  ep.set(hx, byBone ? hy - off - hip0 + e.thUp : 0, hz); e.rig.position.y = hip0; e.rig.rotation.x = pitch; e.face = yaw; e.yawOff = 0;
-  e.lean = 0; e.bend = t < TH_A ? 0.08 * kA : t < TH_B ? lerp(0.08, 0.2, (t - TH_A) / (TH_B - TH_A)) : 0.2 * (1 - clamp((t - TH_B) / 0.2, 0, 1));
+  e.thPin = pin; e.thClear = clear; e.thFloor = e.land.y > 0 && t > 0.8 ? e.land.y : 0;
+  if (pin > 0) { ep.x = H.x; ep.z = H.z; }                                                          // 先摆个大概，动画算完后 throwPin 再把胯骨对准
+  e.rig.position.y = hip0; e.rig.rotation.x = pitch; e.face = yaw; e.yawOff = 0; e.lean = arch; e.bend = bend; e.tuck = tuck; e.armUp = arm;
   if (t >= 1) {
+    e.thPin = 0; e.tuck = 0; e.armUp = 0;
     ep.copy(e.land); layDown(e); if (e.land.y > 0) ep.y = e.land.y + 0.08; e.face = e.landYaw; e.t = 0;
     if (e.final) { e.hp = 0; e.ko = true; e.state = 'bed'; }
     else { e.hp = Math.max(e.finisher ? 1 : 0, e.hp - 10); if (e.hp <= 0) { e.ko = true; e.state = 'down'; } else e.state = 'slump'; }
@@ -1283,9 +1341,26 @@ function updateThrow(dt) {
     P.state = 'free'; P.throwE = null; P.combo = 0; comboEl.classList.remove('on');
   }
 }
+// 动画算完后：把被摔的人的胯骨对到轨迹点上；下落时最低的骨骼不低于地面 / 床面
+function throwPin(e) {
+  const ep = e.g.position, k = e.thPin; e.g.updateMatrixWorld(true); wpos(e.b.hips, _v1);
+  ep.x += (e.thHip.x - _v1.x) * k; ep.y += (e.thHip.y - _v1.y) * k; ep.z += (e.thHip.z - _v1.z) * k;
+  if (e.thClear > 0) {
+    e.g.updateMatrixWorld(true); let low = 9;
+    for (const bn of THROW_LOW) { const y = wpos(e.b[bn], _v2).y; if (y < low) low = y; }
+    const up = (e.thFloor + 0.07 - low) * e.thClear; if (up > 0) ep.y += up;
+  }
+  e.g.updateMatrixWorld(true);
+}
+// 量一下这个人躺平（倒地剪辑最后一帧）时胯骨相对脚下原点的位置（面朝 0 时的局部坐标）
+function measureLie(e) {
+  const sp = e.g.position.clone(), sf = e.face;
+  e.g.position.set(0, 0, 0); e.face = 0; layDown(e); animate(e, 0, true); e.g.updateMatrixWorld(true); e.lieHip = wpos(e.b.hips).clone();
+  e.one = null; e.ow.fall = 0; act(e, 'fall').setEffectiveWeight(0); e.g.position.copy(sp); e.face = sf; animate(e, 0, true);
+}
 // —— 灭火器 ——
 function useDown() {
-  if (!started || frozen || P.state !== 'free') return;
+  if (!started || frozen || cutOn || P.state !== 'free') return;
   if (holding) { useHeld = true; return; }
   if (extAvailable && P.g.position.distanceTo(EXT_POS) < 1.8) { holding = true; sfx.pick(); progress(); }
 }
@@ -1319,10 +1394,17 @@ function updateSpray(dt) {
   }
 }
 
-/* —— v6.2 香烟：放大的烟（远处看得清）+ 发光的烟头 + 持续上升、扩散、变淡的烟雾粒子（手机 14 个，电脑 30 个）—— */
-const SMOKE_N = MOBILE ? 14 : 30, smokes = [], cigTip = new V3(), cigDir = new V3(), blowV = new V3(), _Y = new V3(0, 1, 0), CIG_LEN = 0.178;
-let cigEmber = null, cigGlow = null, cigLit = 1, cigOut = false, smokeAcc = 0, smokeI = 0, blowT = 0;
+/* —— v6.2 香烟：放大的烟（远处看得清）+ 发光的烟头 + 持续上升、扩散、变淡的烟雾粒子 ——
+   v6.3：烟雾换成不规则的柔边贴图（每粒随机朝向、慢慢转）；烟跟着手的动作飘（继承烟头速度）；吸的时候烟头明显变亮变大、侧流烟变少；
+        吐烟是嘴边连着喷出的一团；头顶常驻一片很淡的烟霭 + 远处粒子略放大 → 走廊另一头也看得出在抽烟。粒子池：手机 18 / 电脑 40 */
+const SMOKE_N = MOBILE ? 18 : 40, smokes = [], cigTip = new V3(), cigPrev = new V3(), cigVel = new V3(), cigDir = new V3(), blowV = new V3(), _Y = new V3(0, 1, 0), CIG_LEN = 0.178;
+let cigEmber = null, cigGlow = null, cigHaze = null, smokeTex = null, cigLit = 1, cigOut = false, smokeAcc = 0, smokeI = 0, blowT = 0, dragS = 0, exN = 0, exAcc = 0, cigInit = false;
 function buildCig() {
+  smokeTex = canvasTex(128, 128, (x, w, h) => {                                                      // 几团错开的软圆叠成一小朵不规则的烟
+    for (const [cx, cy, r, a] of [[64, 66, 50, 0.7], [44, 52, 32, 0.56], [84, 56, 30, 0.54], [58, 86, 32, 0.5], [80, 82, 26, 0.44], [40, 78, 22, 0.38], [70, 40, 22, 0.34]]) {
+      const g = x.createRadialGradient(cx, cy, 0, cx, cy, r); g.addColorStop(0, `rgba(255,255,255,${a})`); g.addColorStop(0.5, `rgba(255,255,255,${a * 0.5})`); g.addColorStop(1, 'rgba(255,255,255,0)');
+      x.fillStyle = g; x.fillRect(0, 0, w, h); }
+  });
   cig = new THREE.Group();
   const add = (geo, mat, y) => { const m = new THREE.Mesh(geo, mat); m.position.y = y; cig.add(m); return m; };
   add(new THREE.CylinderGeometry(0.0115, 0.0115, 0.045, 8), std(0xe8a860), 0.0225);                    // 滤嘴
@@ -1331,17 +1413,19 @@ function buildCig() {
   outlineGroup(cig, 0.0026);
   cigGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: 0xff5a14, transparent: true, depthWrite: false, opacity: 0.85, fog: false }));   // 普通混合：浅色墙前也是橙红色（叠加混合会发白）
   cigGlow.position.y = CIG_LEN - 0.006; cigGlow.renderOrder = 4; cig.add(cigGlow); scene.add(cig);
+  cigHaze = new THREE.Sprite(new THREE.SpriteMaterial({ map: smokeTex, color: 0xa7b1c6, transparent: true, depthWrite: false, opacity: 0 })); cigHaze.visible = false; scene.add(cigHaze);
   for (let i = 0; i < SMOKE_N; i++) {
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: 0xc9ced8, transparent: true, depthWrite: false, opacity: 0 }));   // 偏蓝灰：奶油色的墙前也看得出是烟
-    sp.visible = false; scene.add(sp); smokes.push({ s: sp, v: new V3(), life: 0, max: 1, s0: 0.05, s1: 0.5, a: 0.5, ph: 0 });
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: smokeTex, color: 0xa9b3c8, transparent: true, depthWrite: false, opacity: 0 }));   // 偏蓝灰：奶油色的墙前也看得出是烟
+    sp.visible = false; scene.add(sp); smokes.push({ s: sp, v: new V3(), life: 0, max: 1, s0: 0.05, s1: 0.5, a: 0.5, ph: 0, rot: 0 });
   }
 }
-function emitSmoke(x, y, z, vx, vy, vz, life, s1, a) {
+function emitSmoke(x, y, z, vx, vy, vz, life, s0, s1, a) {
   const p = smokes[smokeI = (smokeI + 1) % SMOKE_N];
-  p.s.position.set(x, y, z); p.v.set(vx, vy, vz); p.life = p.max = life; p.s0 = 0.045; p.s1 = s1; p.a = a; p.ph = rand(0, 6.28); p.s.visible = true; p.s.scale.setScalar(p.s0);
+  p.s.position.set(x, y, z); p.v.set(vx, vy, vz); p.life = p.max = life; p.s0 = s0; p.s1 = s1; p.a = a; p.ph = rand(0, 6.28); p.rot = rand(-0.5, 0.5); p.s.material.rotation = rand(0, 6.28); p.s.visible = true; p.s.scale.setScalar(s0);
 }
 function updateCig(dt) {
   if (blowT > 0) blowT -= dt;
+  let hazeT = 0, far = 0;
   if (cig && !cig.dropped && e2.visible) {
     // 夹在右手指间：手腕往指尖方向 8 cm，烟头朝前上方
     wpos(e2.b.rFore, _v1); wpos(e2.b.rHand, _v2); _t.subVectors(_v2, _v1).normalize();
@@ -1349,25 +1433,42 @@ function updateCig(dt) {
     const lx = lerp(-0.3, -0.42, e2.cigUp), lz = lerp(0.7, 0.9, e2.cigUp); cigDir.set(lx * Math.cos(f) + lz * Math.sin(f), lerp(0.62, 0.12, e2.cigUp), -lx * Math.sin(f) + lz * Math.cos(f)).normalize();   // 放下时烟头朝上，凑到嘴边时放平
     cig.position.copy(_v2).addScaledVector(_t, 0.075).addScaledVector(cigDir, -0.035); cig.quaternion.setFromUnitVectors(_Y, cigDir);
     cigTip.copy(cig.position).addScaledVector(cigDir, CIG_LEN);
-    // 烟头：一明一暗地烧，吸的时候更亮；被喷到就暗下去直到熄灭（变成灰黑色）
-    const drag = e2.dragK || 0, fl = 0.72 + 0.2 * Math.sin(time * 7) + 0.08 * Math.sin(time * 23) + drag * 0.5, dc = camera.position.distanceTo(cigTip);
-    cigEmber.material.color.setRGB(lerp(0.3, 1, cigLit), lerp(0.28, 0.32 + drag * 0.25, cigLit), lerp(0.27, 0.1, cigLit));
-    cigGlow.material.opacity = cigLit * clamp(fl, 0, 1) * 0.85; cigGlow.scale.setScalar((0.085 + drag * 0.04) * clamp(dc / 2.2, 1, 3.2)); cigGlow.visible = cigLit > 0.02;   // 离得远光晕放大，走廊另一头也能看见一点红
+    if (cigInit && dt > 1e-4) { _v1.subVectors(cigTip, cigPrev).divideScalar(dt); if (_v1.lengthSq() > 9) _v1.setLength(3); cigVel.lerp(_v1, 1 - Math.exp(-12 * dt)); }      // 烟头的速度：抬手 / 放手时烟被带着走
+    cigPrev.copy(cigTip); cigInit = true;
+    // 烟头：一明一暗地烧；吸的时候明显变亮变大（橙红 → 亮黄）；被喷到就暗下去直到熄灭（变成灰黑色）
+    dragS += ((e2.dragK || 0) - dragS) * (1 - Math.exp(-(e2.dragK ? 5 : 2.5) * dt));
+    const drag = dragS, fl = 0.7 + 0.18 * Math.sin(time * 7) + 0.07 * Math.sin(time * 23) + drag * 0.6, dc = camera.position.distanceTo(cigTip);
+    far = clamp((dc - 4) / 9, 0, 1);
+    cigEmber.material.color.setRGB(lerp(0.3, 1, cigLit), lerp(0.28, 0.3 + drag * 0.55, cigLit), lerp(0.27, 0.08 + drag * 0.3, cigLit)); cigEmber.scale.setScalar(1 + drag * 0.7 * cigLit);
+    cigGlow.material.color.setRGB(1, 0.35 + drag * 0.38, 0.08 + drag * 0.2);
+    cigGlow.material.opacity = cigLit * clamp(fl, 0, 1) * 0.9; cigGlow.scale.setScalar((0.085 + drag * 0.12) * clamp(dc / 2.2, 1, 3.4)); cigGlow.visible = cigLit > 0.02;   // 离得远光晕放大，走廊另一头也能看见一点红
     if (cigLit > 0.02 && e2.state === 'idle') {
-      smokeAcc += dt * (MOBILE ? 4.5 : 10) * cigLit;
-      while (smokeAcc >= 1) { smokeAcc -= 1; emitSmoke(cigTip.x, cigTip.y + 0.01, cigTip.z, rand(-0.05, 0.05), rand(0.3, 0.44), rand(-0.05, 0.05), rand(2.2, 2.9), rand(0.42, 0.7), 0.66); }
-      if (e2.exhale > 0) { e2.exhale -= dt; if (e2.exhale <= 0) { wpos(e2.b.head, _v1); const n = MOBILE ? 2 : 4;                                   // 吸完一口，朝前吐一团
-        for (let i = 0; i < n; i++) emitSmoke(_v1.x + Math.sin(f) * 0.14, _v1.y + 0.02, _v1.z + Math.cos(f) * 0.14, Math.sin(f) * rand(0.5, 0.9) + rand(-0.1, 0.1), rand(0.05, 0.2), Math.cos(f) * rand(0.5, 0.9) + rand(-0.1, 0.1), rand(1.6, 2.2), rand(0.6, 0.9), 0.55); } }
+      hazeT = 1;
+      smokeAcc += dt * (MOBILE ? 3.6 : 11) * cigLit * (1 - drag * 0.6);                                // 侧流烟：细细一缕往上，吸的时候变少
+      while (smokeAcc >= 1) { smokeAcc -= 1; emitSmoke(cigTip.x, cigTip.y + 0.012, cigTip.z, cigVel.x * 0.4 + rand(-0.04, 0.04), rand(0.3, 0.42) + Math.max(cigVel.y, 0) * 0.25, cigVel.z * 0.4 + rand(-0.04, 0.04), rand(2.3, 3.1), 0.04, rand(0.4, 0.68), 0.85); }
+      if (e2.exhale > 0) { e2.exhale -= dt; if (e2.exhale <= 0) { exN = MOBILE ? 4 : 8; exAcc = 1; } }
+      if (exN > 0) {                                                                               // 吸完一口：嘴边连着吐出一团，往前涌、散开
+        exAcc += dt * 20; wpos(e2.b.head, _v1); const sx = Math.sin(f), sz = Math.cos(f);
+        while (exAcc >= 1 && exN > 0) { exAcc -= 1; exN--; const sp = rand(0.9, 1.5);
+          emitSmoke(_v1.x + sx * 0.13 + rand(-0.02, 0.02), _v1.y + 0.03 + rand(-0.02, 0.02), _v1.z + sz * 0.13 + rand(-0.02, 0.02), sx * sp + rand(-0.18, 0.18), rand(-0.02, 0.22), sz * sp + rand(-0.18, 0.18), rand(1.8, 2.5), 0.09, rand(0.6, 0.95), 0.8); }
+      }
     }
+  }
+  // 头顶的烟霭：一大片很淡的烟，慢慢晃；被干粉一吹就散
+  if (cigHaze) {
+    const blownH = blowT > 0, m = cigHaze.material; m.opacity += ((hazeT && !blownH ? 0.4 + far * 0.2 : 0) - m.opacity) * (1 - Math.exp(-(blownH ? 6 : 0.8) * dt)); cigHaze.visible = m.opacity > 0.005;
+    if (cigHaze.visible) { wpos(e2.b.head, _v1); cigHaze.position.set(_v1.x + Math.sin(time * 0.31) * 0.12 + Math.sin(e2.face) * 0.2, Math.min(_v1.y + 0.5 + Math.sin(time * 0.47) * 0.05, WH - 0.5), _v1.z + Math.cos(time * 0.27) * 0.12 + Math.cos(e2.face) * 0.2);
+      const sc = 1.25 + Math.sin(time * 0.6) * 0.1 + far * 0.35; cigHaze.scale.set(sc * 1.25, sc * 0.8, 1); m.rotation = Math.sin(time * 0.2) * 0.3; }
   }
   for (const p of smokes) {
     if (p.life <= 0) continue;
     const pos = p.s.position, blown = blowT > 0 && Math.hypot(pos.x - e2.g.position.x, pos.z - e2.g.position.z) < 2.6;
     p.life -= dt * (blown ? 3.2 : 1); if (p.life <= 0) { p.s.visible = false; continue; }
     if (blown) p.v.addScaledVector(blowV, 2.2 * dt);                                                // 被干粉气流卷走
-    else { p.v.x += (Math.sin(time * 1.3 + p.ph) * 0.07 - p.v.x) * 1.2 * dt; p.v.z += (Math.cos(time * 1.1 + p.ph * 1.7) * 0.07 - p.v.z) * 1.2 * dt; p.v.y += (0.17 - p.v.y) * 0.9 * dt; }   // 上升渐慢，随气流飘
+    else { p.v.x += (Math.sin(time * 1.3 + p.ph) * 0.07 - p.v.x) * 1.3 * dt; p.v.z += (Math.cos(time * 1.1 + p.ph * 1.7) * 0.07 - p.v.z) * 1.3 * dt; p.v.y += (0.16 - p.v.y) * 0.9 * dt; }   // 上升渐慢，随气流飘
     pos.addScaledVector(p.v, dt); if (pos.y > WH - 0.12) { pos.y = WH - 0.12; p.v.y = 0; }
-    const k = 1 - p.life / p.max; p.s.scale.setScalar(p.s0 + (p.s1 - p.s0) * Math.pow(k, 0.7)); p.s.material.opacity = p.a * Math.pow(1 - k, 1.3) * Math.min(k * 9, 1);
+    const k = 1 - p.life / p.max; p.s.material.rotation += p.rot * dt;
+    p.s.scale.setScalar((p.s0 + (p.s1 - p.s0) * Math.pow(k, 0.75)) * (1 + far * 0.6)); p.s.material.opacity = Math.min(p.a * Math.pow(1 - k, 1.4) * Math.min(k * 7, 1) * (1 + far * 0.5), 0.95);   // 慢慢变大、渐隐
   }
 }
 
@@ -1403,6 +1504,7 @@ function separateBodies() {
 function updatePlayer(dt) {
   const pp = P.g.position;
   let ix = joy.x + (keys.d ? 1 : 0) - (keys.a ? 1 : 0), iy = joy.y + (keys.w ? 1 : 0) - (keys.s ? 1 : 0);
+  if (cutOn) ix = iy = 0;
   let l = Math.hypot(ix, iy); if (l > 1) { ix /= l; iy /= l; l = 1; }
   const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -fz, rz = fx;
   P.comboT -= dt; if (P.comboT <= 0 && P.combo > 0 && !P.charging) { P.combo = 0; comboEl.classList.remove('on'); }
@@ -1565,7 +1667,7 @@ function updateEnemy(e, dt) {
       e.U.uWhite.value = Math.max(0.3, e.U.uWhite.value - dt * 0.12);
       if (Math.random() < dt * 0.9) voice(e, 'cough');
       if (Math.random() < dt * 6) puff(0xf4f6f6, ep.x, sh + 0.1, ep.z, rand(-0.3, 0.3), 0.5, rand(-0.3, 0.3), 0.8, 0.1, 0.5, 0.35);
-      if (e.t > 2.4) { e.state = 'fight'; e.atkCd = 1.2; say(e, '你敢喷我？！', 2.0, 'yell'); }
+      if (e.t > 2.4) { e.state = 'fight'; e.atkCd = 1.2; say(e, '你敢喷我？！', 2.0); }
       break;
     }
     case 'fly': {                                                   // 被寸劲打飞
@@ -1608,6 +1710,7 @@ function updateEnemy(e, dt) {
   if (e.state === 'bed' || e.state === 'rest' || e.state === 'down' || e.state === 'slump') { e.lean = 0; e.bend = 0; }
   e.moveAmt += (clamp(move, 0, 1.6) - e.moveAmt) * (1 - Math.exp(-10 * dt));
   if (e.state !== 'gone') animate(e, dt);
+  if (e.state === 'held' && e.thPin > 0) throwPin(e);
 }
 
 /* ============ 演员表 ============ */
@@ -1618,7 +1721,7 @@ function makeEnemy(o) {
   Object.assign(e, { hp: o.hp, maxHp: o.hp, active: false, ko: false, atkCd: 1.6, poise: 10, hitT: 0, blockCd: 0, swept: false, speed: o.speed || 1.7, atk: o.atk || 'swing', finisher: o.finisher || null, sprayT: 0 });
   enemies.push(e); return e;
 }
-function engage(e, line) { e.active = true; e.state = 'fight'; e.gesture = null; e.lookAtP = true; setShadow(e, true); if (line) say(e, line, 2.0, 'yell'); else voice(e, 'yell'); setMark(e.g, e.headH + 0.55); }
+function engage(e, line) { e.active = true; e.state = 'fight'; e.gesture = null; e.lookAtP = true; setShadow(e, true); if (line) say(e, line, 2.0); setMark(e.g, e.headH + 0.55); }
 function buildCast() {
   P = makeChar('nurse', { height: 1.62, shadow: true, tag: true });
   P.g.position.set(-4.4, 0, 3.0); P.face = -Math.PI / 2;
@@ -1638,7 +1741,7 @@ function buildCast() {
   e3 = makeEnemy({ kind: 'e3', name: '凌晨按铃二十次的大哥', hp: 36, finisher: 'throw', height: 1.84, atk: 'push', speed: 1.5 });
   e3.g.position.set(17.15, 0, 7.5); e3.face = 1.0; e3.gesture = 'tug';
   scene.updateMatrixWorld(true);
-  for (const e of enemies) animate(e, 0);
+  for (const e of enemies) { animate(e, 0); measureLie(e); }
   buildCig();                                                    // v6.2：任务 2 只是在禁烟牌下抽烟（右手夹着一根大号香烟）
 
   grandpa = makeChar('patient', { name: '靠窗的大爷', height: 1.66 });
@@ -1788,6 +1891,7 @@ function updateRim() {                              // 用上一帧的镜头位�
 }
 function updateCamera(rdt) {
   updateRim();
+  if (cutShot) { const s = cutShot; s.t = Math.min(s.t + rdt, s.dur); const k = s.dur > 0 ? ease(s.t / s.dur) : 1; cine.pos.lerpVectors(s.p0, s.p1, k); cine.look.lerpVectors(s.l0, s.l1, k); cine.t = 1; }   // v6.3 过场机位
   const pp = P.g.position;
   if (forceYaw !== null) yaw = lerpAngle(yaw, forceYaw, 1 - Math.exp(-3 * rdt));
   else if (P.tgt && time - lastLook > 1.2 && lookId === null && started) yaw = lerpAngle(yaw, faceTo(P, P.tgt), 1 - Math.exp(-1.6 * rdt));
@@ -1921,7 +2025,7 @@ function updateHUD() {
   bS1.classList.toggle('charge', P.kHold && P.kHoldT > 0.1);
   bAtk.dataset.n = P.chainT > 0 && P.chain ? P.chain : '';
   const nearExt = extAvailable && !holding && P.g.position.distanceTo(EXT_POS) < 1.8;
-  bUse.classList.toggle('hide', !(extAvailable || holding)); bUse.classList.toggle('dim', !(nearExt || holding)); bUseT.textContent = holding ? '喷' : '拿起';
+  bUse.classList.toggle('hide', !(extAvailable || holding)); bUse.classList.toggle('dim', !(nearExt || holding));
   hpFill.style.width = P.hp + '%';
   drawMini();
 }
@@ -1941,14 +2045,27 @@ function updateExtras(dt) {
   }
   for (const c of sitters) animate(c, dt);                        // v6.2：坐着的人也会呼吸、转头看主角
   for (const c of crowd) {
-    const cp = c.g.position, dx = P.g.position.x - cp.x, dz = P.g.position.z - cp.z, d = Math.hypot(dx, dz) || 1;
-    if (d > c.stop) { moveBody(cp, dx / d * c.speed * dt, dz / d * c.speed * dt, 0.25); c.moveAmt = 2; } else c.moveAmt = 0;
-    c.face = Math.atan2(dx, dz); setIK(c.ikR, -0.15, c.sh + 0.3 + Math.sin(time * 14 + c.stop * 9) * 0.08, 0.3, 1, 0.3); animate(c, dt);
+    if (c.gone) continue;
+    const cp = c.g.position;
+    if (c.blast) {                                                // 被大回旋踢踹飞：打着转往外飞，撞墙 / 飞远了就变成一颗星
+      const b = c.blast; b.t += dt; b.v.y -= 7 * dt; const hit = moveBody(cp, b.v.x * dt, b.v.z * dt, 0.25); cp.y = Math.max(0, cp.y + b.v.y * dt);
+      c.rig.rotation.x -= b.spin * dt; c.yawOff += b.spin * 0.5 * dt; c.moveAmt = 0;
+      if (b.t > 0.16 && (hit || b.t > b.max)) { c.gone = true; c.visible = false; c.g.visible = false; twinkle(cp.x, cp.y + 1, cp.z, b.i); dustBurst(cp.x, cp.y + 0.6, cp.z, 5, 2); continue; }
+      animate(c, dt); continue;
+    }
+    if (c.delay > 0) { c.delay -= dt; animate(c, dt); continue; }
+    const a = cutF + c.arc, tx = P.g.position.x + Math.sin(a) * c.stop, tz = P.g.position.z + Math.cos(a) * c.stop, dx = tx - cp.x, dz = tz - cp.z, d = Math.hypot(dx, dz) || 1;   // 围成一个扇形挤在她面前
+    if (d > 0.25) { const sp = Math.min(c.speed, d / Math.max(dt, 1e-3)); moveBody(cp, dx / d * sp * dt, dz / d * sp * dt, 0.25); c.moveAmt = 2; } else c.moveAmt = 0;
+    c.face = lerpAngle(c.face, Math.atan2(P.g.position.x - cp.x, P.g.position.z - cp.z), 1 - Math.exp(-10 * dt));
+    setIK(c.ikR, -0.15, c.sh + 0.3 + Math.sin(time * 14 + c.stop * 9) * 0.08, 0.3, 1, 0.3); animate(c, dt);
   }
+  if (cutOn) { P.face = lerpAngle(P.face, cutF, 1 - Math.exp(-7 * dt));
+    if (P.spin) { const sp = P.spin; sp.t += dt; const k = Math.min(sp.t / sp.dur, 1); P.yawOff = -Math.PI * 2 * (1 - k) * (1 - k); if (k >= 1) { P.yawOff = 0; P.spin = null; } } }
   for (const b of blinkers) b.visible = alarmOn ? (time * 6 % 1) < 0.5 : (time * 2.2 % 1) < 0.6;
   if (alarmOn) { const k = (Math.sin(time * 14) + 1) / 2; for (const l of lamps) l.material.emissiveIntensity = k * 4; hemi.color.setRGB(1, 1 - k * 0.45, 1 - k * 0.45); }
 }
 const waiters = [];
+function pumpWaiters() { for (let i = waiters.length - 1; i >= 0; i--) if (waiters[i].fn()) { waiters[i].r(); waiters.splice(i, 1); } }
 const until = fn => new Promise(r => waiters.push({ fn, r }));
 const wait = s => { const t = time + s; return until(() => time >= t); };
 function update(dt) {
@@ -1978,7 +2095,7 @@ function update(dt) {
   marker.visible = !!markTarget && started && !chars.some(c => c.g === markTarget && c.tag && c.tag.shown && (c.tag.say.textContent || c.state === 'windup'));   // v6.1：目标头顶有台词气泡时先收起黄箭头，不压字
   { const e = P.lock; lockRing.visible = !!e && started; if (e) { lockRing.position.set(e.g.position.x, 0.03, e.g.position.z); lockRing.rotation.z = time * 2.2; lockRing.scale.setScalar(1 + Math.sin(time * 6) * 0.05); } }
   if (markTarget) { marker.position.set(markTarget.position.x, markH + Math.sin(time * 4) * 0.06, markTarget.position.z); marker.rotation.y = time * 2.5; }
-  for (let i = waiters.length - 1; i >= 0; i--) if (waiters[i].fn()) { waiters[i].r(); waiters.splice(i, 1); }
+  pumpWaiters();
 }
 let last = performance.now(), turbo = 0;
 function step(rdt) {
@@ -1989,8 +2106,9 @@ function step(rdt) {
 }
 function frame(now) {
   requestAnimationFrame(frame);
-  const rdt = Math.min((now - last) / 1000, 0.05); last = now;
+  const wdt = Math.min((now - last) / 1000, 1), rdt = Math.min(wdt, 0.05); last = now;
   if (turbo) for (let i = 0; i < turbo; i++) { step(1 / 30); updateCamera(1 / 30); } else { step(rdt); updateCamera(frozen ? 0 : rdt); }
+  { const tdt = turbo ? turbo / 30 : wdt; rtime += tdt; if (!frozen) for (const c of chars) if (c.typ) typeTick(c, tdt); pumpWaiters(); }   // v6.3：打字机对白 / 过场时间轴走真实时间（慢动作、顿帧时照常）
   uiTick(rdt);
   renderer.render(scene, camera);
   updateHUD();
@@ -2008,15 +2126,15 @@ async function story() {
   setHint('👉 去打木人桩热热身'); setMark(dummy.g, 1.95);
   await until(() => dummyD() < 1.6);
   setMark(null);
-  { const n0 = dummy.punches; setHint('① 👊 连点【普攻】打满 8 下（第 4 下是重击）'); await until(() => dummy.punches - n0 >= 8); }
+  { const n0 = dummy.punches; setHint('① 连点 👊 打满 8 下（第 4 下是重击）'); await until(() => dummy.punches - n0 >= 8); }
   await wait(0.5);
-  { const n0 = dummy.paks; dummy.teach = true; dummy.swCd = 0.6; setHint('② 💨 出现「闪避！」就按【闪避】'); await until(() => dummy.paks > n0); dummy.teach = false; }
+  { const n0 = dummy.paks; dummy.teach = true; dummy.swCd = 0.6; setHint('② 出现「闪避！」就点 💨'); await until(() => dummy.paks > n0); dummy.teach = false; }
   await wait(0.6);
-  { const n0 = dummy.kicks; setHint('③ 🦶 点【踢】= 前蹬 · 按住 = 回旋踢'); await until(() => dummy.kicks - n0 >= 2); }
+  { const n0 = dummy.kicks; setHint('③ 点 🦵 = 前蹬 · 按住 = 回旋踢'); await until(() => dummy.kicks - n0 >= 2); }
   await wait(0.5);
-  { const n0 = P.flurryUsed; setHint('④ 🥊 按【连环拳】'); await until(() => P.flurryUsed > n0 && !P.flurry && P.punchT <= 0 && P.queue === 0); }
+  { const n0 = P.flurryUsed; setHint('④ 点 👊👊👊 = 连环拳'); await until(() => P.flurryUsed > n0 && !P.flurry && P.punchT <= 0 && P.queue === 0); }
   await wait(0.5);
-  say(P, '热身完毕，上班！', 2.0, 'hah'); setHint(''); await wait(2.0);
+  say(P, '热身完毕，上班！', 2.0); setHint(''); await wait(2.0);
   }
   // —— 任务 1 · 护士站
   setMission('任务 1 · 把医院当酒店');
@@ -2024,20 +2142,20 @@ async function story() {
   await until(() => dist(P, e1) < 3.6);
   for (const e of [e1, m1, m2]) { e.lookAtP = true; setShadow(e, true); }
   setHint('');
-  await talk(e1, ['喂，前台！', '明天几点退房？'], 1.7, 'yell');
-  await talk(e1, ['再拿两双拖鞋！', '什么态度？投诉你！'], 1.8, 'hmph');
+  await talk(e1, ['喂，前台！', '明天几点退房？'], 1.7);
+  await talk(e1, ['再拿两双拖鞋！', '什么态度？投诉你！'], 1.8);
   say(P, '这里是医院。', 1.9); await wait(2.0);
   engage(m1, '怎么跟我姐说话的！');
-  setHint('👊 连点【普攻】· 🦶【踢】');
+  setHint('连点 👊 · 再补 🦵');
   await until(() => m1.ko);
   engage(m2, '还敢动手？！'); m2.atkCd = 0.7;
-  setHint('💨 他头顶冒「!」就按【闪避】');
+  setHint('他头顶冒「!」就点 💨 闪开');
   await until(() => m2.ko || P.parries > 0);
   if (!m2.ko) { setHint('破绽！快连打（伤害 ×2）'); await until(() => m2.ko); }
   engage(e1, '反了你了！'); e1.atkCd = 1.5;
-  setHint('先消耗她，【连环拳】留着收尾');
+  setHint('先消耗她，👊👊👊 留着收尾');
   await until(() => e1.ko || e1.hp <= e1.maxHp * 0.6);
-  if (!e1.ko) { setHint('就是现在！贴近按【连环拳】'); await until(() => e1.ko); }
+  if (!e1.ko) { setHint('就是现在！贴近点 👊👊👊'); await until(() => e1.ko); }
   setMark(null); setHint(''); await wait(1.4);
   say(P, '退房这边请～', 2.2); await wait(2.6);
 
@@ -2047,13 +2165,13 @@ async function story() {
   await until(() => dist(P, e2) < 4.5);
   e2.lookAtP = true; setShadow(e2, true); setHint('');
   say(P, '这里禁烟。', 1.6); await wait(1.8);
-  await talk(e2, ['抽根烟怎么了？', '你管得着吗？'], 1.8, 'hmph');
+  await talk(e2, ['抽根烟怎么了？', '你管得着吗？'], 1.8);
   extAvailable = true; e2.sprayable = true; setMark(ext, 1.0);
-  setHint('🧯 去对面墙边【拿起】灭火器');
+  setHint('去对面墙边，点 🧯 拿灭火器');
   await until(() => holding || e2.ko);
-  setMark(e2.g, e2.headH + 0.55); setHint('🧯 按住【喷】对准烟头');
+  setMark(e2.g, e2.headH + 0.55); setHint('按住 🧯 对准他喷');
   await until(() => !e2.sprayable);
-  setHint('烟灭了！他冲过来了');
+  setHint('烟灭了！他冲过来了 → 👊');
   await until(() => e2.state === 'fight' || e2.ko);
   if (!e2.ko) { engage(e2); await until(() => e2.ko); }
   if (holding) dropExt(); extAvailable = false;
@@ -2065,13 +2183,13 @@ async function story() {
   setHint('去病房 1–3：呼叫铃又响了'); setMark(e3.g, e3.headH + 0.55);
   await until(() => P.g.position.z > 2.7 && P.g.position.x > 12.5);
   setShadow(e3, true); setHint('');
-  say(e3, '我要靠窗那张床！', 2.0, 'yell'); await wait(2.0);
-  say(grandpa, '哎哟……别拽……', 1.9, 'ouch'); await wait(1.4);
-  say(e3, '让那个大爷换！', 2.0, 'hmph'); await wait(2.1);
+  say(e3, '我要靠窗那张床！', 2.0); await wait(2.0);
+  say(grandpa, '哎哟……别拽……', 1.9); await wait(1.4);
+  say(e3, '让那个大爷换！', 2.0); await wait(2.1);
   engage(e3, '你来得正好！'); e3.atkCd = 1.0;
-  setHint('消耗他，等【过肩摔】亮起来');
+  setHint('消耗他，等 🤸 亮起来');
   await until(() => e3.ko || e3.hp <= e3.maxHp * 0.4);
-  if (!e3.ko) { setHint('🤼 就是现在！贴近按【过肩摔】'); await until(() => e3.ko); }
+  if (!e3.ko) { setHint('就是现在！贴近点 🤸 过肩摔'); await until(() => e3.ko); }
   setMark(null); setHint(''); await wait(1.8);
   say(P, '床位安排好了～', 2.3); await wait(1.7);
   say(grandpa, '谢谢护士……', 2.0); await wait(1.6);
@@ -2083,20 +2201,81 @@ async function story() {
   setMark(null); setHint('');
   senior.stretch = true; senior.t = 0; say(senior, '今天真清静啊～', 2.4);
   await wait(2.7);
-  senior.stretch = false; alarmOn = true; $('alarm').classList.add('on'); sfx.alarm(); sfx.ding(); setHint('呼叫铃：全 部 响 了');
-  forceYaw = Math.PI / 2; pitch = 0.12; addShake(0.3); P.face = Math.PI / 2;
+  await ending();
+}
+/* —— v6.3 结尾：漫画式过场（约 10 秒，全程自动播放，玩家不再操作）——
+   报警 → ① 镜头拉近小护士 → ② 众人涌上来 → ③ 定格分镜（黑白 + 集中线）→ ④ 大回旋踢把所有人同时踹飞（慢动作 + 爆炸框大字 + 震屏）→ ⑤ 人飞出画面变成星星 → ⑥ 最后一格大字 → 结束卡片 */
+const cutEl = $('cut'), cutWord = $('cutWord'), cutPanel = $('cutPanel'), cutFlash = $('cutFlash');
+let cutShot = null, cutF = Math.PI / 2;
+const rwait = s => { const t = rtime + s; return until(() => rtime >= t); };       // 真实时间（不受慢动作影响）
+// 过场机位：p / l = 以小护士为原点、面朝人群方向的局部坐标 [左右, 高, 前后]；dur = 0 硬切，否则从当前机位推过去
+function camShot(p, l, dur = 0) {
+  const f = cutF, pp = P.g.position, W3 = a => new V3(pp.x + a[0] * Math.cos(f) + a[2] * Math.sin(f), a[1], pp.z - a[0] * Math.sin(f) + a[2] * Math.cos(f)), p1 = W3(p), l1 = W3(l), mv = dur > 0 && cutShot;
+  cutShot = { p0: mv ? cine.pos.clone() : p1.clone(), l0: mv ? cine.look.clone() : l1.clone(), p1, l1, t: 0, dur };
+  if (!mv) { cine.pos.copy(p1); cine.look.copy(l1); } cine.t = 1;
+}
+function twinkle(x, y, z, i = 0) {
+  const s = toScreen(_v2.set(x, y, z)), d = document.createElement('div'); d.className = 'twk'; d.textContent = '✦';
+  d.style.left = clamp(s.x, 40, W - 40) + 'px'; d.style.top = clamp(s.y, 50, H - 70) + 'px'; cutEl.appendChild(d); setTimeout(() => d.remove(), 900); sfx.twinkle(i);
+}
+async function ending() {
+  const pp = P.g.position, lampEI = lamps.length ? lamps[0].material.emissiveIntensity : 1;
+  // 报警：从这一刻起玩家不再操作，操作 HUD 收起，上下拉黑边
+  cutOn = true; cutPhase = 'alarm'; P.held = false; P.queue = 0; P.kHold = false; useHeld = false; if (holding) dropExt(); joy.x = joy.y = 0;
+  appEl.classList.remove('play'); appEl.classList.add('cut'); cutEl.classList.add('on'); setTimeout(() => cutEl.classList.add('bars'), 30);
+  setHint(''); missionEl.classList.remove('on'); setMark(null); P.g.visible = true; forceYaw = null; comboEl.classList.remove('on');
+  senior.stretch = false; alarmOn = true; $('alarm').classList.add('on'); sfx.alarm(); sfx.ding(); addShake(0.35);
+  pp.set(-6.0, 0, 1.2); moveBody(pp, 0, 0, 0.3); camHead.set(pp.x, 1.42, pp.z); P.knock.set(0, 0, 0); stopOne(P);   // 借第一个硬切镜头把她挪到大厅中间的空地（四周没有柜台 / 木人桩挡镜头）
+  cutF = Math.atan2(0.5 - pp.x, -pp.z); P.face = cutF + 0.5;       // 人群从走廊口涌进大厅的方向
+  // ① 镜头拉近
+  camShot([0.8, 1.5, 3.0], [0, 1.38, 0]); camShot([0.5, 1.46, 1.8], [0, 1.38, 0], 1.5);
+  say(senior, '……啊。', 1.4);
+  await rwait(0.7);
+  say(P, '…………', 1.3);
   const yells = ['护士！！', '我先按的！', '换床！', '拖鞋呢？'];
   for (let i = 0; i < 7; i++) {
-    const c = makeChar(['bgm', 'bgf', 'm1', 'e2', 'm2', 'bgm', 'patient'][i], { cloth: [0xffffff, 0xffd8d8, 0xd8c8a8, 0xc8f0c8, 0xffffff, 0xd0d0ff, 0xffffff][i], height: rand(1.6, 1.78), tag: i < 4, pitchK: rand(0.85, 1.2) });
-    c.g.position.set(5 + i * 1.1, 0, rand(-1.4, 1.4)); c.speed = rand(4.2, 5.2); c.stop = 1.3 + i * 0.3; c.face = -Math.PI / 2; c.state = 'run';
-    crowd.push(c); if (i < 4) { say(c, yells[i], 9, null); voice(c, 'yell', i * 0.22); }
+    const c = makeChar(['bgm', 'bgf', 'm1', 'e2', 'm2', 'bgm', 'patient'][i], { cloth: [0xffffff, 0xffd8d8, 0xd8c8a8, 0xc8f0c8, 0xffffff, 0xd0d0ff, 0xffffff][i], height: rand(1.6, 1.78), tag: i < 4, pitchK: [1, 1.1, 0.9, 1.15, 1, 0.85, 1.05][i] });
+    c.g.position.set(0.5 + i * 0.8, 0, rand(-1.3, 1.3)); c.speed = rand(5.6, 6.6); c.face = -Math.PI / 2; c.state = 'run'; c.delay = 0.25 + i * 0.1;
+    c.arc = [0, -0.34, 0.34, -0.7, 0.7, -0.16, 0.2][i]; c.stop = [1.35, 1.45, 1.45, 1.6, 1.6, 2.15, 2.2][i];       // 前排 5 个 + 后排 2 个
+    crowd.push(c);
   }
-  await wait(1.5);
-  say(P, '谁让你说的！！', 9, 'yell');
-  await wait(1.5);
-  frozen = true;                                                  // 定格
-  $('fade').classList.add('on');
-  setTimeout(() => { $('end').classList.add('on'); hintEl.textContent = ''; hintEl.classList.remove('on'); missionEl.classList.remove('on'); ui.style.display = 'none'; subEl.innerHTML = ''; $('alarm').classList.remove('on'); }, 1300);
+  await rwait(0.8);
+  // ② 众人涌上来
+  cutPhase = 'rush'; camShot([-1.0, 1.55, -2.6], [0.3, 1.1, 2.5]); camShot([-0.8, 1.6, -1.9], [0.3, 1.1, 2.5], 1.9); sfx.stampede();
+  for (let i = 0; i < 4; i++) { say(crowd[i], yells[i], 6); await rwait(0.33); }
+  await rwait(0.5);
+  // ③ 定格分镜：黑白 + 集中线
+  cutPhase = 'freeze'; camShot([2.7, 0.8, 0.15], [0, 1.2, 0.85]); slow(0.03, 1.1); appEl.classList.add('mono'); cutEl.classList.add('lines'); sfx.sting(); addShake(0.2);
+  for (const c of crowd) { c.sayT = 0; if (c.tag) c.tag.say.textContent = ''; }
+  say(P, '谁让你说的！！', 3);
+  await rwait(1.1);
+  // ④ 大回旋踢：转一整圈扫出去
+  cutPhase = 'kick'; appEl.classList.remove('mono'); cutEl.classList.remove('lines'); slowT = 0; P.sayT = 0;
+  const KD = 0.78, hitAt = KD * hitFrac('kickR');
+  playOne(P, 'kickR', { dur: KD, fadeIn: 0.05, fadeOut: 0.18 }); P.fightT = 6; P.spin = { t: 0, dur: hitAt }; sfx.bigswing(); voice(P, 'hah');
+  await wait(hitAt);
+  cutFlash.classList.remove('on'); void cutFlash.offsetWidth; cutFlash.classList.add('on');
+  cutWord.innerHTML = BURST + '<span>轰！！</span>'; cutWord.classList.add('on');
+  slow(0.1, 1.2); addShake(1.5); hitstop = 0.14; sfx.boom(); sfx.kick(true); sfx.slam(); speedLines(0.7);
+  alarmOn = false; $('alarm').classList.remove('on'); hemi.color.setHex(0xfff6ea); for (const l of lamps) l.material.emissiveIntensity = lampEI;
+  ringFx(pp.x + Math.sin(cutF) * 0.9, 1.1, pp.z + Math.cos(cutF) * 0.9, 2.6, 0xfff1b8, 0.07); dustBurst(pp.x, 0.05, pp.z, 18, 4.5);
+  crowd.forEach((c, i) => {
+    const cp = c.g.position; let nx = cp.x - pp.x, nz = cp.z - pp.z; const d = Math.hypot(nx, nz) || 1; nx /= d; nz /= d; const sp = rand(10, 14);
+    c.blast = { t: 0, i, v: new V3(nx * sp, rand(1.8, 3.4), nz * sp), spin: rand(9, 14) * (i % 2 ? 1 : -1), max: rand(0.5, 0.72) };
+    playOne(c, 'fall', { dur: 0.5, hold: true, fadeIn: 0.06 }); c.ikR.tw = 0; c.state = 'fly'; hitFx(cp.x, c.sh, cp.z); if (i < 3) voice(c, 'scream', i * 0.06);
+  });
+  camShot([3.3, 1.7, -1.7], [0, 1.2, 1.2], 1.1);
+  await rwait(1.2);
+  // ⑤ 众人飞出画面
+  cutPhase = 'fly';
+  await rwait(1.0);
+  cutPhase = 'calm'; camShot([0.55, 1.42, 2.9], [0, 1.25, 0]); camShot([0.45, 1.42, 2.4], [0, 1.25, 0], 1.2); P.fightT = 0;
+  say(P, '呼……', 1.1);
+  await rwait(1.3);
+  // ⑥ 最后一格
+  cutPhase = 'panel'; $('cutL1').textContent = '今天，真清静。'; $('cutL2').textContent = '—— 下班！'; cutPanel.classList.add('on'); sfx.stamp();
+  await rwait(2.6);
+  cutPhase = 'end'; frozen = true; ui.style.display = 'none'; $('end').classList.add('on');
 }
 
 /* ============ 启动 ============ */
@@ -2104,7 +2283,7 @@ const intro = $('intro');
 intro.addEventListener('pointerdown', e => {
   e.preventDefault(); if (started) return;
   initAudio(); sfx.ding(); setTimeout(() => sfx.ding(), 700);
-  started = true; intro.classList.add('off');
+  started = true; intro.classList.add('off'); appEl.classList.add('play');                // v6.3：进入游戏后操作按钮才淡入
 });
 $('again').addEventListener('pointerdown', () => location.reload());
 window.addEventListener('error', e => { const el = $('loadT'); if (el && $('load').style.display !== 'none') el.textContent = '出错了：' + (e.message || e); });
@@ -2125,8 +2304,8 @@ renderer.domElement.addEventListener('webglcontextlost', () => { const el = $('l
     await stage('正在准备画面…');
     renderer.compile(scene, camera);
     $('load').style.display = 'none'; intro.classList.add('show');
-    window.__dbg = { THREE, ANIM, playOne, animate, scene, camera, P, enemies, chars, joy, keys, punchDown, punchUp, doDodge, doFlurry, doGrab, doKick, kickDown, kickUp, CD, resetCd: () => { for (const k in CD) CD[k] = 0; }, dummy, DUMMY, COL, freeAt, useDown, sfx, voice, audioProbe, say, bamText, speedLines, cigState: () => ({ lit: +cigLit.toFixed(2), out: cigOut, dropped: !!cig.dropped, smoke: smokes.filter(p => p.life > 0).length, pool: SMOKE_N, tip: cigTip.toArray().map(v => +v.toFixed(2)) }), useUp: () => { useHeld = false; },
-      step: dt => { update(dt); updateCamera(dt); }, TH: [TH_A, TH_B], get cam() { return { camLen, camLift, camSq, yaw, pitch }; }, get tagRects() { return tagRects.map(r => ({ ...r })); }, get s() { return { time, started, frozen, holding, extAvailable, attacker: attacker && attacker.state, yaw, hint: hintObj, hintOn: hintEl.classList.contains('on'), missionOn: missionEl.classList.contains('on'), ended: $('end').classList.contains('on'), mark: markTarget && [markTarget.position.x, markTarget.position.z] }; },
+    window.__dbg = { THREE, ANIM, playOne, animate, scene, camera, P, enemies, chars, joy, keys, punchDown, punchUp, doDodge, doFlurry, doGrab, doKick, kickDown, kickUp, CD, resetCd: () => { for (const k in CD) CD[k] = 0; }, dummy, DUMMY, COL, freeAt, useDown, sfx, voice, audioProbe, say, bamText, speedLines, blip, SPEAK, SMP, crowd, ending, senior, MOBILE, smokes, cigState: () => ({ lit: +cigLit.toFixed(2), out: cigOut, dropped: !!cig.dropped, smoke: smokes.filter(p => p.life > 0).length, pool: SMOKE_N, tip: cigTip.toArray().map(v => +v.toFixed(2)) }), useUp: () => { useHeld = false; },
+      step: dt => { update(dt); updateCamera(dt); }, TH: [TH_A, TH_B], get cam() { return { camLen, camLift, camSq, yaw, pitch }; }, get tagRects() { return tagRects.map(r => ({ ...r })); }, get s() { return { time, started, frozen, holding, extAvailable, attacker: attacker && attacker.state, yaw, hint: hintObj, hintOn: hintEl.classList.contains('on'), hintText: hintEl.textContent, cut: cutPhase, rtime, play: appEl.classList.contains('play'), missionOn: missionEl.classList.contains('on'), ended: $('end').classList.contains('on'), mark: markTarget && [markTarget.position.x, markTarget.position.z] }; },
       set turbo(v) { turbo = v; }, set frozen(v) { frozen = v; }, setCam: (y, p) => { yaw = y; pitch = p; lastLook = time + 999; }, tp: (x, z) => { P.g.position.set(x, 0, z); camHead.set(x, 1.42, z); }, EXT_POS, cine: (a,b,c,d,e,f,t=99)=>{cine.pos.set(a,b,c);cine.look.set(d,e,f);cine.t=t;} };
     story(); requestAnimationFrame(frame);
   } catch (err) { $('loadT').textContent = '加载失败：' + err.message; console.error(err); }

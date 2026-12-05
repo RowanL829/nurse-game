@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="icon" href="data:,">
-<title>温柔小护士 · 医院版 v6.2</title>
+<title>温柔小护士 · 医院版 v6.3</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 html,body{margin:0;height:100%;overflow:hidden;background:#000;position:fixed;inset:0;touch-action:none;
@@ -120,7 +120,6 @@ html,body{margin:0;height:100%;overflow:hidden;background:#000;position:fixed;in
 .btn span{position:relative;z-index:1}
 .btn i{position:relative;z-index:1}
 .btn kbd{position:absolute;right:-2px;top:-4px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:#4a2a1c;color:#fff4e0;font:700 11px/18px -apple-system,sans-serif;text-align:center;z-index:3}
-@media (pointer:coarse){.btn kbd{display:none}}
 #bAtk{right:26px;bottom:22px;width:100px;height:100px;font-size:16px;background:rgba(255,206,220,.92)}
 #bAtk i{font-size:34px}
 #bAtk.on{background:rgba(255,160,190,.98)}
@@ -188,6 +187,75 @@ html,body{margin:0;height:100%;overflow:hidden;background:#000;position:fixed;in
 #big{font-size:60px;color:#ffcf1f;-webkit-text-stroke:9px #111;paint-order:stroke fill;text-shadow:5px 6px 0 rgba(17,17,17,.35);letter-spacing:4px}
 #combo{font-size:22px;top:64%;-webkit-text-stroke:4px #111;paint-order:stroke fill;text-shadow:none}
 #combo b{font-size:36px}
+
+/* ============ v6.3 ============ */
+/* 图层：加载 / 开场 / 结尾卡片永远盖在操作按钮上面（v6.2 的按钮图标带 z-index，会从加载界面透出来） */
+#cut{z-index:20}#fade{z-index:30}#end{z-index:40}#intro{z-index:50}#load{z-index:60}
+/* 操作 HUD（摇杆、按钮、小地图、血条）：进入游戏后才淡入；加载、开场、结尾过场时隐藏且不可点 */
+.btn,#joy,#mini,#hpbar{opacity:0;visibility:hidden;pointer-events:none;transition:opacity .5s,visibility 0s .5s,background .15s}
+#app.play .btn,#app.play #joy,#app.play #mini,#app.play #hpbar{visibility:visible;transition:opacity .5s,background .15s}
+#app:not(.play) .btn{opacity:0}
+#app.play .btn{opacity:1;pointer-events:auto}
+#app.play .btn.dim{opacity:.3}
+#app.play #joy{opacity:.72}#app.play #joy.on{opacity:1}
+#app.play #mini,#app.play #hpbar{opacity:1}
+#app.cut #mission,#app.cut #hint,#app.cut #warn,#app.cut #combo,#app.cut #big{display:none}
+/* 按钮只留图标 */
+.btn i{font-size:30px;line-height:1}
+#bAtk i{font-size:50px}
+#bDodge i{font-size:28px}
+#bUse i{font-size:26px}
+.btn i.tri{position:relative;width:52px;height:36px;font-size:21px}
+.btn i.tri u{position:absolute;text-decoration:none;left:-2px;top:12px;opacity:.4;transform:scale(.8)}
+.btn i.tri u:nth-child(2){left:12px;top:6px;opacity:.7;transform:scale(.9)}
+.btn i.tri u:nth-child(3){left:27px;top:0;opacity:1;transform:none}
+.btn i.thr{width:46px;height:46px;font-size:0}
+.btn i.thr svg{width:100%;height:100%;display:block}
+/* 键盘角标：只在有鼠标的设备（电脑）上显示 */
+.btn kbd{display:none}
+@media (hover:hover) and (pointer:fine){.btn kbd{display:block}}
+/* 拟声字：中文字体优先 */
+.bam{font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Arial Black",sans-serif}
+/* —— 结尾漫画过场 —— */
+#cut{position:absolute;inset:0;pointer-events:none;display:none;overflow:hidden}
+#cut.on{display:block}
+#cutBars{position:absolute;inset:0;box-shadow:inset 0 0 0 0 #111;transition:box-shadow .35s}
+#cut.bars #cutBars{box-shadow:inset 0 34px 0 0 #111,inset 0 -34px 0 0 #111}
+#cutLines{position:absolute;inset:-14%;opacity:0;
+  background:repeating-conic-gradient(from 0deg,rgba(17,17,17,0) 0deg 2.2deg,rgba(17,17,17,.92) 2.5deg 3.3deg,rgba(17,17,17,0) 3.6deg 5.6deg,rgba(255,255,255,.95) 5.9deg 6.9deg,rgba(17,17,17,0) 7.2deg 9deg,rgba(17,17,17,.7) 9.2deg 9.6deg,rgba(17,17,17,0) 9.8deg 12deg);
+  -webkit-mask:radial-gradient(ellipse at center,transparent 26%,rgba(0,0,0,.55) 48%,#000 76%);mask:radial-gradient(ellipse at center,transparent 26%,rgba(0,0,0,.55) 48%,#000 76%)}
+#cut.lines #cutLines{opacity:1;animation:cutspin .09s steps(2) infinite}
+@keyframes cutspin{0%{transform:rotate(0deg) scale(1)}100%{transform:rotate(1.6deg) scale(1.03)}}
+#cutFlash{position:absolute;inset:0;background:#fff;opacity:0}
+#cutFlash.on{animation:cutflash .32s ease-out forwards}
+@keyframes cutflash{0%{opacity:.95}100%{opacity:0}}
+#cutWord{position:absolute;left:37%;top:27%;transform:translate(-50%,-50%) rotate(-7deg) scale(0);font:italic 900 112px/1 "PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;color:#ffcf1f;white-space:nowrap;letter-spacing:6px;opacity:0}
+#cutWord span{position:relative;-webkit-text-stroke:16px #111;paint-order:stroke fill;text-shadow:8px 10px 0 rgba(17,17,17,.4)}
+#cutWord svg{position:absolute;left:-30%;top:-75%;width:160%;height:250%;z-index:-1;overflow:visible}
+#cutWord.on{animation:cutword 1.5s cubic-bezier(.2,1.5,.4,1) forwards}
+@keyframes cutword{0%{opacity:0;transform:translate(-50%,-50%) rotate(-7deg) scale(.15)}9%{opacity:1;transform:translate(-50%,-50%) rotate(-7deg) scale(1.2)}16%{transform:translate(-50%,-50%) rotate(-7deg) scale(1)}82%{opacity:1;transform:translate(-50%,-50%) rotate(-7deg) scale(1.04)}100%{opacity:0;transform:translate(-50%,-50%) rotate(-7deg) scale(1.3)}}
+/* 黑白定格：整幅画面去色 + 提对比（像一格漫画） */
+#app.mono #c{filter:grayscale(1) contrast(1.3) brightness(.92)}
+#app.mono #alarm{display:none}
+/* 最后一格：白底黑框的漫画格 + 大字 */
+#cutPanel{position:absolute;inset:0;background:#fff;opacity:0;display:flex;align-items:center;justify-content:center;
+  background-image:radial-gradient(rgba(17,17,17,.16) 1.3px,transparent 1.6px);background-size:9px 9px}
+#cutPanel.on{animation:fadein .28s forwards}
+#cutPanelIn{position:relative;padding:26px 54px 24px;background:#fff;border:6px solid #111;box-shadow:10px 12px 0 #111;transform:rotate(-2deg) scale(0)}
+#cutPanel.on #cutPanelIn{animation:panelpop .45s .18s cubic-bezier(.2,1.6,.4,1) forwards}
+@keyframes panelpop{0%{transform:rotate(-2deg) scale(.2)}100%{transform:rotate(-2deg) scale(1)}}
+#cutPanel p{margin:0;color:#111;font:900 64px/1.25 "PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;letter-spacing:8px;white-space:nowrap;opacity:0}
+#cutPanel p#cutL2{font-size:26px;letter-spacing:3px;margin-top:10px;color:#e0245e;text-align:right}
+#cutPanel.on p#cutL1{animation:fadein .01s .45s forwards}
+#cutPanel.on p#cutL2{animation:fadein .3s 1.25s forwards}
+.tag .say .un{opacity:0}
+.tag .say.shout{font-size:20px}
+.twk{position:absolute;font:900 60px/1 sans-serif;color:#fff;-webkit-text-stroke:5px #111;paint-order:stroke fill;transform:translate(-50%,-50%);animation:twk .85s ease-out forwards}
+@keyframes twk{0%{opacity:0;transform:translate(-50%,-50%) scale(.2) rotate(0deg)}25%{opacity:1;transform:translate(-50%,-50%) scale(1.3) rotate(40deg)}100%{opacity:0;transform:translate(-50%,-50%) scale(.1) rotate(160deg)}}
+/* 结束卡片（接在漫画格后面）：同一套黑白漫画风 */
+#end{background:#fff;color:#111;background-image:radial-gradient(rgba(17,17,17,.12) 1.3px,transparent 1.6px);background-size:9px 9px}
+#end h1{font-weight:900;font-size:30px;letter-spacing:2px}
+#again{border:3px solid #111;box-shadow:4px 5px 0 #111;pointer-events:auto}
 </style>
 </head>
 <body>
@@ -207,17 +275,18 @@ html,body{margin:0;height:100%;overflow:hidden;background:#000;position:fixed;in
   <div id="hpbar"><i id="hpfill"></i></div>
   <div id="joy"><div id="knob"></div></div>
   <div id="hpname">小护士</div>
-  <div class="btn" id="bAtk"><i>👊</i><span>普攻</span><kbd>J</kbd></div>
-  <div class="btn skill" id="bS1"><i>🦶</i><span>踢</span><em class="cd"><b></b></em><kbd>U</kbd></div>
-  <div class="btn skill" id="bS2"><i>🥊</i><span>连环拳</span><em class="cd"><b></b></em><kbd>I</kbd></div>
-  <div class="btn skill dim" id="bS3"><i>🤼</i><span>过肩摔</span><em class="cd"><b></b></em><kbd>O</kbd></div>
-  <div class="btn" id="bDodge"><i>💨</i><span>闪避</span><em class="cd"><b></b></em><kbd>空格</kbd></div>
-  <div class="btn hide" id="bUse"><i>🧯</i><span id="bUseT">拿起</span><kbd>E</kbd></div>
+  <div class="btn" id="bAtk"><i>👊</i><kbd>J</kbd></div>
+  <div class="btn skill" id="bS1"><i>🦵</i><em class="cd"><b></b></em><kbd>U</kbd></div>
+  <div class="btn skill" id="bS2"><i class="tri"><u>👊</u><u>👊</u><u>👊</u></i><em class="cd"><b></b></em><kbd>I</kbd></div>
+  <div class="btn skill dim" id="bS3"><i class="thr"><svg viewBox="0 0 48 48" fill="none" stroke-linecap="round" stroke-linejoin="round"><g stroke="#4a2a1c" stroke-width="3.4"><circle cx="17" cy="23" r="4" fill="#ffd9c4"/><path d="M17 28v9M17 37l-5 8M17 37l5 8M17 30l-6-9M17 30l8-8"/></g><g stroke="#e0245e" stroke-width="3.4"><circle cx="33" cy="9" r="4" fill="#ffd9c4"/><path d="M28 10 12 14M12 14 4 9M12 14 5 19"/></g><path d="M38 16c5 7 4 15-2 21" stroke="#e0245e" stroke-width="3"/><path d="M40 31l-4.5 6.5-2.5-7.5" stroke="#e0245e" stroke-width="3"/></svg></i><em class="cd"><b></b></em><kbd>O</kbd></div>
+  <div class="btn" id="bDodge"><i>💨</i><em class="cd"><b></b></em><kbd>空格</kbd></div>
+  <div class="btn hide" id="bUse"><i>🧯</i><kbd>E</kbd></div>
+  <div id="cut"><div id="cutBars"></div><div id="cutLines"></div><div id="cutFlash"></div><div id="cutWord"></div><div id="cutPanel"><div id="cutPanelIn"><p id="cutL1"></p><p id="cutL2"></p></div></div></div>
   <div id="fade"></div>
   <div id="end"><h1>辛苦啦，<br>今天也是超棒的护士 💗</h1><div id="again">再玩一次</div></div>
   <div id="intro"><p>白班第 10 个小时。</p><p>护士站的呼叫铃又响了。</p><small>—— 点一下屏幕开始 ——</small></div>
   <div id="load"><div id="loadT">正在进入医院… 0%</div><div class="bar"><i id="loadB"></i></div></div>
 </div>
-<script type="module" src="./game.js?v=620"></script>
+<script type="module" src="./game.js?v=630"></script>
 </body>
 </html>
