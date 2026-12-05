@@ -3,6 +3,7 @@ import { GLTFLoader } from './vendor/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from './vendor/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from './vendor/addons/utils/BufferGeometryUtils.js';
 import { toonFrom, addOutline, outlineGroup, toonifyChar, setFace, faceTex, STYLE, healSeams } from './toon.js?v=620';   // v5 卡通渲染；v6 主角换成自带贴图的 nurse_hy.glb
+import { L, getLang, setLang } from './i18n.js?v=650';                                                                        // v6.5 中 / 英双语字典
 
 /* ============ 基础 ============ */
 const $ = id => document.getElementById(id);
@@ -42,6 +43,31 @@ window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', () => setTimeout(resize, 300));
 resize();
 const mapPt = e => rot ? { x: e.clientY, y: window.innerWidth - e.clientX } : { x: e.clientX, y: e.clientY };
+
+/* ============ v6.5 按键图标（同一套白色线条图标，48×48，stroke 3）+ 双语 ============ */
+const ICONS = {
+  atk: '<path d="M11 23a3.5 3.5 0 0 1 7 0 3.5 3.5 0 0 1 7 0 3.5 3.5 0 0 1 7 0 3.5 3.5 0 0 1 7 0v8c0 6.5-4.5 10.5-11 10.5h-5c-5 0-8-3.5-8-8z"/><path d="M18 23v4M25 23v4M32 23v4"/><path d="M11 30h9a3 3 0 0 0 0-6h-4"/>',
+  kick: '<circle cx="13" cy="9" r="4.2"/><path d="M14 14l3 13M17 27l-4 15M17 27l22-6M39 21l3-4M15 18l-7 6M16 17l9-4"/><path d="M33 29h9M30 34h8" stroke-width="2.4" opacity=".75"/>',
+  flurry: '<circle cx="33" cy="12" r="5"/><circle cx="37" cy="24" r="5"/><circle cx="33" cy="36" r="5"/><path d="M7 12h17M11 24h17M7 36h17"/>',
+  throw: '<circle cx="17" cy="24" r="4"/><path d="M17 28v9M17 37l-5 8M17 37l5 8M17 30l-6-9M17 30l8-8"/><circle cx="33" cy="9" r="4"/><path d="M28 10 12 14M12 14 4 9M12 14 5 19"/><path d="M38 16c5 7 4 15-2 21M40 31l-4.5 6.5-2.5-7.5"/>',
+  dodge: '<circle cx="29" cy="9" r="4.2"/><path d="M28 14l-4 14M24 28l-6 14M24 28l7 13M27 18l8 5M26 18l-7 3"/><path d="M6 17h9M4 25h10M7 33h8" stroke-width="2.4" opacity=".75"/>',
+  ext: '<rect x="16" y="16" width="14" height="27" rx="5"/><path d="M21 16v-5h5v5M26 11l7-3M29 13c7 0 9 5 9 12"/><path d="M19 26h8"/>',
+};
+const svgIc = k => `<svg viewBox="0 0 48 48">${ICONS[k]}</svg>`;
+for (const el of document.querySelectorAll('[data-ic]')) el.innerHTML = svgIc(el.dataset.ic);
+// 提示里的 emoji 按键名 → 换成和按钮同一套的小图标
+const HINT_IC = [['👊👊👊', 'flurry'], ['👊', 'atk'], ['🦵', 'kick'], ['💨', 'dodge'], ['🧯', 'ext'], ['🤸', 'throw']];
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function iconize(s) { let h = esc(s); for (const [e, k] of HINT_IC) h = h.split(e).join(`<i class="ic">${svgIc(k)}</i>`); return h; }
+const langHooks = [];
+function applyLang() {
+  for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = L(el.dataset.i18n);
+  for (const b of document.querySelectorAll('#lang b')) b.classList.toggle('on', b.dataset.l === getLang());
+  document.title = getLang() === 'en' ? 'Gentle Nurse · Hospital v6.5' : '温柔小护士 · 医院版 v6.5';
+  for (const f of langHooks) f();
+}
+setLang(getLang()); applyLang();
+$('lang').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); setLang(getLang() === 'zh' ? 'en' : 'zh'); applyLang(); });
 
 /* ============ 灯光（v5 卡通）：暖色主光 + 偏蓝紫的环境光（暗部发冷） ============ */
 const hemi = new THREE.HemisphereLight(0xfff6ea, 0xe9d6d2, 1.7);        // v6：暗部从蓝紫改成暖粉，和小护士的粉色制服一个调
@@ -211,7 +237,7 @@ async function audioProbe(fn, dur = 1.0) {
 const manager = new THREE.LoadingManager();
 manager.onProgress = (_u, n, total) => {
   const p = Math.round(n / total * 100);
-  $('loadT').textContent = `正在进入医院… ${p}%`; $('loadB').style.width = p + '%';
+  $('loadT').textContent = `${L('正在进入医院…')} ${p}%`; $('loadB').style.width = p + '%';
 };
 const texLoader = new THREE.TextureLoader(manager);
 function loadTex(file, srgb, dir = 'tex', onLoad) {
@@ -347,7 +373,8 @@ function moveBody(p, dx, dz, r) {
 }
 const freeAt = (x, z, r) => !COL.some(o => x > o[0] - r && x < o[2] + r && z > o[1] - r && z < o[3] + r);
 
-const WH = 2.8, WT = 0.24;                       // 净高 2.8 m，墙厚 0.24 m
+const WH = 3.3, WT = 0.24;                       // v6.5：净高 2.8 → 3.3 m（镜头不再老顶天花板），墙厚 0.24 m
+const WH0 = 2.8;                                 // 旧层高：结尾人群飞出画面变星星的高度阈值沿用它，结尾节奏不变
 const lamps = [], blinkers = [];
 const ROOMS = [[-14, -3.5, -2, 5.5], [-2, -2, 26, 2], [12.5, 2.24, 19.5, 9.5]];   // 小地图用
 const BED = { x: 18.4, z: [3.7, 5.95, 8.2] };
@@ -356,11 +383,11 @@ const EXT_POS = new V3(5.5, 0, 1.78);
 
 function buildWorld() {
   /* —— 墙：带青绿扶手带 + 踢脚线 —— */
-  function wallSeg(ax, c, a, b, sides) {
+  function wallSeg(ax, c, a, b, sides, hh = WH) {
     const L = b - a, mid = (a + b) / 2;
     if (L <= 0.01) return;
-    if (ax === 'x') { bx(M.plaster, L, WH, WT, mid, WH / 2, c); solid(a, c - WT / 2, b, c + WT / 2); }
-    else { bx(M.plaster, WT, WH, L, c, WH / 2, mid); solid(c - WT / 2, a, c + WT / 2, b); }
+    if (ax === 'x') { bx(M.plaster, L, hh, WT, mid, hh / 2, c); solid(a, c - WT / 2, b, c + WT / 2); }
+    else { bx(M.plaster, WT, hh, L, c, hh / 2, mid); solid(c - WT / 2, a, c + WT / 2, b); }
     for (const s of sides) {
       const o = s * (WT / 2);
       const strip = (mat, hh, y, dep) => ax === 'x' ? bx(mat, L, hh, dep, mid, y, c + o + s * dep / 2) : bx(mat, dep, hh, L, c + o + s * dep / 2, y, mid);
@@ -370,12 +397,11 @@ function buildWorld() {
   }
   function wallRun(ax, c, a, b, sides, gaps = []) {
     let cur = a;
-    for (const [g1, g2] of gaps) {
-      wallSeg(ax, c, cur, g1, sides);
-      if (ax === 'x') bx(M.plaster, g2 - g1, WH - 2.1, WT, (g1 + g2) / 2, 2.1 + (WH - 2.1) / 2, c);
-      cur = g2;
-    }
-    wallSeg(ax, c, cur, b, sides);
+    // v6.5：有门洞的墙，门洞上沿以上做成一整块（原来是门洞两侧的墙 + 门洞上方的补块拼起来，接缝的描边在门上方竖着露出来 = 穿模线）
+    const hh = gaps.length ? 2.1 : WH;
+    if (gaps.length && ax === 'x') bx(M.plaster, b - a, WH - 2.1, WT, (a + b) / 2, 2.1 + (WH - 2.1) / 2, c);
+    for (const [g1, g2] of gaps) { wallSeg(ax, c, cur, g1, sides, hh); cur = g2; }
+    wallSeg(ax, c, cur, b, sides, hh);
   }
   const h = WT / 2;
   wallRun('z', -14 - h, -3.5 - WT, 5.5 + WT, [1]);                 // 大厅西
@@ -467,17 +493,18 @@ function buildWorld() {
 
   /* —— 吊顶导向牌（深灰底白字） —— */
   function hang(x, z, a, b, wide = 1.02) {
-    bx(M.dark, 0.05, 0.38, wide, x, 2.42, z); cy(M.metal, 0.008, 0.008, 0.2, x, 2.7, z - wide / 2 + 0.15); cy(M.metal, 0.008, 0.008, 0.2, x, 2.7, z + wide / 2 - 0.15);
-    sign(a, wide - 0.04, x - 0.027, 2.42, z, -Math.PI / 2); sign(b, wide - 0.04, x + 0.027, 2.42, z, Math.PI / 2);
+    const Y = 2.85;                                                   // v6.5：层高加了，导向牌也挂高（原 2.42 会挡住越肩镜头）
+    bx(M.dark, 0.05, 0.38, wide, x, Y, z); for (const o of [-1, 1]) cy(M.metal, 0.008, 0.008, WH - Y - 0.19, x, (WH + Y + 0.19) / 2, z + o * (wide / 2 - 0.15));   // 吊杆一直连到吊顶
+    sign(a, wide - 0.04, x - 0.027, Y, z, -Math.PI / 2); sign(b, wide - 0.04, x + 0.027, Y, z, Math.PI / 2);
   }
   hang(1.2, 0, 'ward', 'station'); hang(12.6, 0, 'ward', 'station');
-  bx(M.dark, 1.3, 0.5, 0.05, -8, 2.4, 3.25);
-  sign('station', 1.24, -8, 2.4, 3.222, Math.PI);
+  bx(M.dark, 1.3, 0.5, 0.05, -8, 2.8, 3.25); for (const o of [-0.5, 0.5]) cy(M.metal, 0.01, 0.01, WH - 3.05, -8 + o, (WH + 3.05) / 2, 3.25);   // v6.5：层高加了，吊牌挂高 + 补上吊杆
+  sign('station', 1.24, -8, 2.8, 3.222, Math.PI);
 
   /* —— 护士站：弧形白台面 + 木纹前挡板 —— */
   const C = { x: -8, z: 6.4, R: 3.0 };
   const arcPt = (deg, r = C.R) => { const t = deg * Math.PI / 180; return [C.x + r * Math.sin(t), C.z - r * Math.cos(t), -t]; };
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 8; i++) {                                  // v6.5：拿掉最东边一段台面，护士站东侧留出 1 m 宽的入口（可以走进台子里面）
     const [x, z, ry] = arcPt(-48 + i * 12);
     inFrame(x, z, ry, () => {
       bx(M.dark, 0.66, 0.1, 0.44, 0, 0.05, 0.03); bx(M.white, 0.66, 0.95, 0.5, 0, 0.575, 0);          // 踢脚内收 4 cm
@@ -488,7 +515,7 @@ function buildWorld() {
       { const c = 0.016, a = -0.33, b = 0.37, y0 = 1.05, y1 = 1.1;                                        // 台面：四条棱倒角
         prism(M.white, [[a + c, y0], [b - c, y0], [b, y0 + c], [b, y1 - c], [b - c, y1], [a + c, y1], [a, y1 - c], [a, y0 + c]], 0.69); }
       { const c = 0.01; prism(M.white, [[0.23, 0.74], [0.65 - c, 0.74], [0.65, 0.74 + c], [0.65, 0.78 - c], [0.65 - c, 0.78], [0.23, 0.78]], 0.69); }   // 内侧工作台也倒角
-      solid(-0.36, -0.3, 0.36, 0.34);
+      for (const sx of [-0.22, 0.22]) solid(sx - 0.14, -0.28, sx + 0.14, 0.3);     // v6.5：碰撞拆成两小块（旋转后的包围盒不再往外鼓，贴着台面走不会被看不见的墙卡住）
     });
   }
   const onArc = (deg, r, fn) => { const [x, z, ry] = arcPt(deg, r); inFrame(x, z, ry, fn); };
@@ -498,7 +525,7 @@ function buildWorld() {
   onArc(12, 3.02, () => cy(M.paper, 0.055, 0.055, 0.11, 0, 1.155, -0.02, 0, 0, 16));      // 卷纸
   onArc(-4, 2.98, () => { bx(M.folder, 0.31, 0.02, 0.23, 0, 1.11, -0.03, 0.2); bx(M.paper, 0.21, 0.004, 0.29, 0.02, 1.124, -0.03, 0.2); bx(M.metal, 0.1, 0.012, 0.02, 0.02, 1.13, 0.1, 0.2); });
   onArc(-30, 3.0, () => { for (let k = 0; k < 4; k++) bx(k % 2 ? M.folder : M.blueBox, 0.045, 0.3, 0.23, -0.1 + k * 0.055, 1.25, 0); bx(M.metal, 0.26, 0.02, 0.25, -0.02, 1.105, 0); });
-  onArc(38, 3.0, () => { bx(M.blueBox, 0.26, 0.12, 0.18, 0, 1.16, 0); bx(M.paper, 0.2, 0.06, 0.12, 0, 1.2, 0); });
+  onArc(31, 3.0, () => { bx(M.blueBox, 0.26, 0.12, 0.18, 0, 1.16, 0); bx(M.paper, 0.2, 0.06, 0.12, 0, 1.2, 0); });
   const screenTex = canvasTex(256, 160, (x, w, hh) => {
     x.fillStyle = '#0d2b45'; x.fillRect(0, 0, w, hh); x.fillStyle = '#1c5c8c'; x.fillRect(0, 0, w, 22);
     for (let r = 0; r < 6; r++) for (let c = 0; c < 4; c++) { x.fillStyle = (r * 4 + c) % 5 === 2 ? '#e0574f' : '#3f8fbf'; x.fillRect(8 + c * 62, 30 + r * 21, 54, 15); }
@@ -515,7 +542,7 @@ function buildWorld() {
   bx(M.white, 1.1, 1.9, 0.4, -11.2, 0.95, 5.28); solid(-11.75, 5.05, -10.65, 5.5);
   for (const dx of [-0.27, 0.27]) bx(M.glass, 0.48, 0.95, 0.02, -11.2 + dx, 1.35, 5.07);
   for (let r = 0; r < 3; r++) for (let k = 0; k < 6; k++) bx([M.paper, M.blueBox, M.cream, M.red][(r + k) % 4], 0.1, 0.16, 0.08, -11.6 + k * 0.16, 1.0 + r * 0.3, 5.1);
-  bx(M.white, 0.9, 0.9, 0.4, -5, 0.45, 5.28); solid(-5.45, 5.05, -4.55, 5.5); bx(M.metal, 0.3, 0.3, 0.3, -5, 1.05, 5.28);
+  bx(M.white, 0.9, 0.9, 0.4, -9.75, 0.45, 5.28); solid(-10.2, 5.05, -9.3, 5.5); bx(M.metal, 0.3, 0.3, 0.3, -9.75, 1.05, 5.28);   // v6.5：小柜子从入口挪到里面，不挡路
   bx(M.dark, 1.3, 0.72, 0.06, -8, 1.75, 5.46);
   plane(textTex('呼叫系统', { w: 256, h: 64, bg: '#23262b', fg: '#9fd0ff', size: 34 }), 0.6, 0.15, -8, 2.0, 5.425, Math.PI);
   for (let i = 0; i < 12; i++) {
@@ -532,7 +559,7 @@ function buildWorld() {
     cy(M.pot, 0.2, 0.15, 0.4, x, 0.2, z); solid(x - 0.2, z - 0.2, x + 0.2, z + 0.2);
     for (let i = 0; i < 9; i++) { const g = new THREE.SphereGeometry(0.2, 6, 5); g.scale(0.5, 1.5, 0.22); g.rotateZ(rand(-0.6, 0.6)); g.rotateY(i * 0.7); g.translate(x + Math.sin(i * 0.7) * 0.1, 0.75 + (i % 3) * 0.12, z + Math.cos(i * 0.7) * 0.1); addGeo(M.green, g); }
   }
-  plant(-13.5, -3.0); plant(-2.6, 4.9);
+  plant(-13.5, -3.0);                                              // v6.5：木人桩后面那盆拿掉了
 
   /* —— 候诊区：蓝色联排椅 —— */
   function chairs(x, z, ry, n) {
@@ -630,7 +657,7 @@ function buildWorld() {
     plane(textTex(`${i + 1} 床`, { w: 128, h: 64, bg: '#e9eef2', fg: '#1d4f8a', size: 38 }), 0.2, 0.1, 19.485, 1.62, z, -Math.PI / 2);
   });
   for (const z of [4.82, 7.07]) {                                               // 青色隔帘 + 轨道
-    bx(M.metal, 2.6, 0.03, 0.03, 18.2, 2.3, z); for (const x of [17.0, 19.3]) cy(M.metal, 0.008, 0.008, 0.5, x, 2.55, z);
+    bx(M.metal, 2.6, 0.03, 0.03, 18.2, 2.3, z); for (const x of [17.0, 19.3]) cy(M.metal, 0.008, 0.008, WH - 2.3, x, (WH + 2.3) / 2, z);
     curtain(19.44, z, 18.5, z, 8);
   }
   bx(M.metal, 0.03, 0.03, 2.2, 16.9, 2.3, 8.3); curtain(16.9, 9.42, 16.9, 8.62, 7);
@@ -666,7 +693,12 @@ function buildWorld() {
 const gltfLoader = new GLTFLoader(manager);
 const loadGLB = f => new Promise((res, rej) => gltfLoader.load('./assets/chars/' + f, res, undefined, rej));
 const CHAR_FILES = ['nurse', 'senior', 'e1', 'm1', 'm2', 'e2', 'e3', 'patient', 'bgf', 'bgm'];
-const CHAR_GLB = { nurse: 'nurse_hy_v2' };                                 // v6：主角换成混元生成 + 重新绑骨的 nurse_hy.glb（旧 nurse.glb 不再加载）
+const CHAR_GLB = {
+  nurse: 'nurse_hy_v2',                                                     // v6：主角换成混元生成 + 重新绑骨的 nurse_hy.glb（旧 nurse.glb 不再加载）
+  // v6.5 预留：9 个新 NPC（另一个任务在做 assets/chars/*_hy.glb）做好、核对骨架后在这里逐个打开，并把新 kind 加进 CHAR_FILES / VOICE / STYLE
+  // A 组 5 人：e1: 'e1_hy', m1: 'm1_hy', m2: 'm2_hy', e2: 'e2_hy', e3: 'e3_hy',
+  // B 组 4 人：senior: 'senior_hy', patient: 'patient_hy', bgm: 'bgm_hy', bgf: 'bgf_hy',
+};
 const BN = { hips: 'Hips', spine: 'Spine', spine1: 'Spine1', spine2: 'Spine2', neck: 'Neck', head: 'Head',
   lArm: 'LeftArm', lFore: 'LeftForeArm', lHand: 'LeftHand', rArm: 'RightArm', rFore: 'RightForeArm', rHand: 'RightHand',
   lUp: 'LeftUpLeg', lLeg: 'LeftLeg', lFoot: 'LeftFoot', lToe: 'LeftToeBase', rToe: 'RightToeBase', rUp: 'RightUpLeg', rLeg: 'RightLeg', rFoot: 'RightFoot' };
@@ -734,19 +766,19 @@ function makeTag(name) {
   d.innerHTML = '<div class="ex">!</div><div class="say"></div><div class="name"></div><div class="hp"><i></i></div>';
   ui.appendChild(d);
   const t = { el: d, ex: d.children[0], say: d.children[1], name: d.children[2], hp: d.children[3], fill: d.children[3].firstChild, shown: false };
-  t.name.textContent = name; return t;
+  t.nameKey = name; t.name.textContent = L(name); langHooks.push(() => { t.name.textContent = L(t.nameKey); t.key = null; }); return t;
 }
 const subEl = $('sub');
 // v6.2：台词 = 头顶的漫画对白框（白底黑粗边、尖角指向说话人），带感叹号的用「喊」的框
 // v6.3：字一个一个打出来，每个字一声 blip（见 SPEAK）；喊话 = 字更大、出得更快、音更重。tone 传 null = 不出声（咳嗽之类另有音效）
 const PUNCT = /[\s，。！？!?…、～~—「」：:·.,（）()]/;
 function say(c, text, dur = 2.2, tone = 'talk') {
-  c.sayT = dur;
+  c.sayT = dur; text = L(text);
   if (!c.tag) return;
   const el = c.tag.say, shout = /[！!]/.test(text);
   el.className = 'say' + (c === P ? ' me' : '') + (shout ? ' shout' : '') + (/^[…\s.·。]+$/.test(text) ? ' dots' : '');      // v6.4：整句都是省略号的对白框把点放大加粗，不会看成一个空框
   el.innerHTML = '<span></span><span class="un"></span>'; el.lastChild.textContent = text;         // 没出的字先占位（透明），对白框大小不跳
-  c.typ = { text, i: 0, t: 1, cps: shout ? 32 : 19, shout, snd: tone !== null };
+  c.typ = { text, i: 0, t: 1, cps: (shout ? 32 : 19) * (getLang() === 'en' ? 2.2 : 1), shout, snd: tone !== null };   // v6.5：英文字母多，打字速度 ×2.2，一句话的时长和中文差不多
   { let i0 = 0; while (i0 < text.length && PUNCT.test(text[i0])) i0++;                               // v6.4：开头的标点连同第一个字当场显示（全是省略号的整句直接显示），对白框不会空着弹出来
     if (i0 < text.length) { i0++; if (tone !== null) blip(c, text[i0 - 1], shout); }
     c.typ.i = i0; c.typ.t = 0; el.firstChild.textContent = text.slice(0, i0); el.lastChild.textContent = text.slice(i0); if (i0 >= text.length) c.typ = null; }
@@ -951,7 +983,8 @@ function bamText(x, y, z, big = false, word = 'punch', cls = '') {
   if (bamN >= (cls === 'cutk' ? 12 : big ? 7 : 4)) return;
   const s = toScreen(_v2.set(x, y, z)); if (!s.ok) return;
   const d = document.createElement('div'); d.className = 'bam' + (big ? ' big' : '') + (cls ? ' ' + cls : '');
-  const w = WORDS[word]; d.innerHTML = (big ? BURST : '') + '<span></span>'; d.lastChild.textContent = w ? w[Math.floor(Math.random() * w.length)] : word;
+  const w = WORDS[word]; d.innerHTML = (big ? BURST : '') + '<span></span>'; d.lastChild.textContent = w ? w[Math.floor(Math.random() * w.length)] : L(word);   // v6.5：拟声字保留中文，招式名（破防！完美闪避！）跟语言
+  if (!w && getLang() === 'en') d.classList.add('en');
   d.style.left = clamp(s.x + rand(-30, 30), 70, W - 70) + 'px'; d.style.top = clamp(s.y - rand(24, 60), 60, H - 60) + 'px'; d.style.setProperty('--r', rand(-16, 16).toFixed(0) + 'deg');
   ui.appendChild(d); bamN++; setTimeout(() => { d.remove(); bamN--; }, big ? 760 : 560);
 }
@@ -961,25 +994,29 @@ const debris = [], tmpV = new V3();
 function toScreen(v) { tmpV.copy(v).project(camera); return { x: (tmpV.x * 0.5 + 0.5) * W, y: (-tmpV.y * 0.5 + 0.5) * H, ok: tmpV.z < 1 && tmpV.z > -1 }; }
 function floatText(pos, y, text, cls = '') {
   const s = toScreen(_v1.set(pos.x, y, pos.z)); if (!s.ok) return;
-  const d = document.createElement('div'); d.className = 'float ' + cls; d.textContent = text;
+  const d = document.createElement('div'); d.className = 'float ' + cls; d.textContent = L(text);
   d.style.transform = `translate(${s.x}px,${s.y}px) translate(-50%,-50%)`;
   ui.appendChild(d); setTimeout(() => d.remove(), 850);
 }
-function bigText(t) { bigEl.textContent = t; bigEl.classList.remove('on'); void bigEl.offsetWidth; bigEl.classList.add('on'); }
+function bigText(t) { bigEl.textContent = L(t); bigEl.classList.remove('on'); void bigEl.offsetWidth; bigEl.classList.add('on'); }
 // v6.2：提示只在新目标出现时弹出几秒，之后淡出；玩家 8 秒没进展（没打中东西、目标没变）才再出现一次。任务名同理，显示几秒后淡出
 const missionEl = $('mission');
 let hintObj = '', hintT = 0, stuckT = 0, missionT = 0;
 function showHint(d) { hintT = d; hintEl.classList.toggle('on', d > 0 && !!hintObj); if (d > 0) { hintEl.classList.remove('pop'); void hintEl.offsetWidth; hintEl.classList.add('pop'); } }
-function setHint(t) { if (hintObj === t) return; hintObj = t; hintEl.textContent = t; stuckT = 0; showHint(t ? 5 : 0); }
-function setMission(t) { missionEl.textContent = t; missionT = 3.6; missionEl.classList.add('on'); }
+// v6.5：提示 / 任务名存中文 key，显示时查字典（切语言当场刷新）；提示里的按键 emoji 换成按钮同款小图标
+let hintSuffix = '', missionKey = '';
+function renderHint() { hintEl.innerHTML = hintObj ? iconize(L(hintObj) + (hintSuffix ? L(hintSuffix) : '')) : ''; }
+function setHint(t) { if (hintObj === t) return; hintObj = t; hintSuffix = ''; renderHint(); stuckT = 0; showHint(t ? 5 : 0); }
+function setMission(t) { missionKey = t; missionEl.textContent = L(t); missionT = 3.6; missionEl.classList.add('on'); }
+langHooks.push(() => { renderHint(); if (missionKey) missionEl.textContent = L(missionKey); });
 const progress = () => { stuckT = 0; };
 function uiTick(rdt) {
   if (!started || frozen || cutOn || cutOn) return;
   if (missionT > 0) { missionT -= rdt; if (missionT <= 0) missionEl.classList.remove('on'); }
-  if (hintT > 0) { hintT -= rdt; if (hintT <= 0) { hintEl.classList.remove('on'); if (hintEl.textContent !== hintObj) hintEl.textContent = hintObj; } }
+  if (hintT > 0) { hintT -= rdt; if (hintT <= 0) { hintEl.classList.remove('on'); if (hintSuffix) { hintSuffix = ''; renderHint(); } } }
   else if (hintObj) { stuckT += rdt; if (stuckT > 8) {                       // v6.3：卡住 8 秒再提示一次；目标还远就加一句怎么找
     stuckT = 0; const far = markTarget && P && Math.hypot(markTarget.position.x - P.g.position.x, markTarget.position.z - P.g.position.z) > 5;
-    hintEl.textContent = hintObj + (far ? ' · 跟着黄色箭头走' : ''); showHint(4); } }
+    hintSuffix = far ? ' · 跟着黄色箭头走' : ''; renderHint(); showHint(4); } }
 }
 let shake = 0, hitstop = 0, slowT = 0, slowK = 1, camZoom = 0;
 let orbT = 0, orbDur = 1, comboZ = 0;
@@ -989,7 +1026,7 @@ const slow = (k, dur) => { slowK = k; slowT = dur; };
 
 /* ============ 输入 ============ */
 const joy = { x: 0, y: 0 }, keys = {};
-let yaw = -Math.PI / 2, pitch = 0.2, forceYaw = null, lastLook = -9;
+let yaw = -Math.PI / 2, pitch = 0.26, forceYaw = null, lastLook = -9;
 let joyId = null, joy0 = null, lookId = null, lookLast = null;
 const joyEl = $('joy'), knob = $('knob'), layer = $('layer');
 layer.addEventListener('pointerdown', e => {
@@ -1091,14 +1128,17 @@ function punchLand() {
     const dx = e.g.position.x - P.g.position.x, dz = e.g.position.z - P.g.position.z, d = Math.hypot(dx, dz);
     if (d < 1.4 && (dx * fx + dz * fz) / (d || 1) > 0.3) { hitEnemy(e, kind === 'punch' ? 1 : 3, kind); return; }
   }
+  if (hitWalker(kind, 1.4)) return;
   hitDummy(kind);
 }
 // —— 技能 1【踢】：点一下 = 前蹬；按住 0.3 s = 回旋踢（伤害高、踢得远）；对倒地的人自动变补踢 ——
-function kickDown() { if (!started || frozen || cutOn || CD.s1 > 0 || P.flurry) return; P.kHold = true; P.kHoldT = 0; }   // v6.1：连环拳期间不收【踢】的输入，免得把收尾寸劲打断
-function kickUp() { if (!P || !P.kHold) return; P.kHold = false; doKick(false); }
+// v6.5：踢 = 点一下单踢（前蹬，冷却 0.9 s）；按住 0.25 s 起变成连续侧踢，按多久踢多久（最多 5 脚，每脚 0.42 s），松手后冷却 1.2 s
+//   理由：单点保持节奏快、能穿插在普攻连招里；长按给「压着对手连踹」的爽感，又不用再记一个按键；侧踢单脚伤害 / 击退比原来的回旋踢小，不会一脚把人踹出连段距离
+function kickDown() { if (!started || frozen || cutOn || CD.s1 > 0 || P.flurry) return; P.kHold = true; P.kHoldT = 0; P.kChain = 0; }   // v6.1：连环拳期间不收【踢】的输入，免得把收尾寸劲打断
+function kickUp() { if (!P || !P.kHold) return; P.kHold = false; if (P.kChain > 0) { setCd('s1', 1.2); P.kChain = 0; } else doKick(false); }
 function doKick(round = false) {
   if (!started || frozen || cutOn || P.state !== 'free' || P.stun > 0 || CD.s1 > 0 || P.dodgeT > 0 || P.flurry) return false;
-  setCd('s1', round ? 3.2 : 2.2);
+  setCd('s1', round ? 1.2 : 0.9);
   const ty = round ? 'side' : 'front';
   if (P.kickT > 0 || P.punchT > 0) { P.kickQ = ty; return true; }
   startKick(ty); return true;
@@ -1110,20 +1150,42 @@ function startKick(ty) {
   for (const x of enemies) if (grounded(x) && dist(P, x) < gd) { gd = dist(P, x); g = x; }
   if (g && (!e || gd < dist(P, e))) { ty = 'low'; e = g; }
   if (e) P.face = faceTo(P, e); else if (dummyD() < 2.4) P.face = dummyAng();
-  P.kickType = ty; P.lastKick = ty; P.kickDur = ty === 'front' ? 0.5 : 0.6; P.kickT = P.kickDur; P.kickHit = false;
+  P.kickType = ty; P.lastKick = ty; P.kickDur = ty === 'front' ? 0.45 : P.kChain > 0 ? 0.42 : 0.55; P.kickT = P.kickDur; P.kickHit = false;
   const clip = { front: 'kickF', side: 'kickR', low: 'kickR' }[ty];                          // 动捕：空手道前踢 / 回旋踢
   playOne(P, clip, { dur: P.kickDur, fadeIn: 0.05, fadeOut: 0.12 }); P.kickFrac = hitFrac(clip);
-  sfx.swing(true); if (ty === 'side') voice(P, 'hah');
+  sfx.swing(true); if (ty === 'side' && (P.kChain || 0) % 2 === 1) voice(P, 'hah');
 }
-const KICK_NAME = { front: '前蹬', side: '回旋踢', low: '补踢' };
+const KICK_NAME = { front: '前蹬', side: '侧踢', low: '补踢' };
 function kickLand() {
   const ty = P.kickType, fx = Math.sin(P.face), fz = Math.cos(P.face), reach = ty === 'side' ? 1.8 : 1.65;
   for (const e of enemies) {
     if (!(hittable(e) || (ty === 'low' && grounded(e)))) continue;
     const dx = e.g.position.x - P.g.position.x, dz = e.g.position.z - P.g.position.z, d = Math.hypot(dx, dz);
-    if (d < reach && (dx * fx + dz * fz) / (d || 1) > 0.3) { hitEnemy(e, ty === 'side' ? 3 : 2, ty); return; }
+    if (d < reach && (dx * fx + dz * fz) / (d || 1) > 0.3) { hitEnemy(e, ty === 'side' ? (P.kChain > 0 ? 2 : 3) : 2, ty); return; }
   }
+  if (hitWalker(ty === 'side' ? 'side' : 'front', reach)) return;
   hitDummy(ty);
+}
+// v6.5：走廊里散步的路人也能打 —— 只有受击反应（踉跄、后仰 / 弯腰、喊一句、停下来看你），不扣血、不算任务进度，打完继续散步
+const WALKER_LINES = ['哎哟！干嘛打我！', '护士你没事吧？', '我就路过……', '别打别打！'];
+function hitWalker(kind, reach) {
+  const fx = Math.sin(P.face), fz = Math.cos(P.face), pp = P.g.position;
+  for (const c of walkers) {
+    if (!c.visible || !c.g.visible) continue;
+    const dx = c.g.position.x - pp.x, dz = c.g.position.z - pp.z, d = Math.hypot(dx, dz);
+    if (d > reach || (dx * fx + dz * fz) / (d || 1) < 0.3) continue;
+    const nx = dx / (d || 1), nz = dz / (d || 1), isKick = kind === 'front' || kind === 'side' || kind === 'low';
+    c.hurtT = 1.8; c.knock.set(nx * (isKick ? 3.2 : 1.5), 0, nz * (isKick ? 3.2 : 1.5)); c.moveAmt = 0;
+    if (isKick) { c.bend = Math.min(c.bend + 0.5, 0.7); c.lean *= 0.3; } else c.lean = Math.min(c.lean + 0.32, 0.6);
+    c.twist = (P.hand ? 1 : -1) * 0.25; c.hits = (c.hits || 0) + 1;
+    const hx = c.g.position.x - nx * 0.22, hy = c.sh - (isKick ? 0.35 : 0.05), hz = c.g.position.z - nz * 0.22;
+    hitFx(hx, hy, hz); ringFx(hx, hy, hz, 0.45, 0xfff6d8, 0.18); bamText(hx, hy + 0.25, hz, false, isKick ? 'kick' : 'punch');
+    if (isKick) sfx.kick(false); else sfx.punch(1); addShake(0.04); hitstop = 0.03;
+    voice(c, c.hits % 2 ? 'ouch' : 'grunt');
+    if (c.sayT <= 0.4) say(c, WALKER_LINES[(c.hits - 1) % WALKER_LINES.length], 1.8);
+    return true;
+  }
+  return false;
 }
 function sparks(x, y, z, n = 7) { for (let i = 0; i < n; i++) puff(i % 2 ? 0xffe9a0 : 0xffffff, x, y, z, rand(-2.5, 2.5), rand(0.5, 3), rand(-2.5, 2.5), rand(0.18, 0.32), 0.09, 0.02, 1, -12); }
 // kind：punch / biu / elbow（上盘）· front / side（中盘）· low（下盘）· 命中部位决定受击反应
@@ -1144,7 +1206,7 @@ function hitEnemy(e, dmg, kind) {
   e.hp -= dmg;
   if (e.finisher && kind !== e.finisher) e.hp = Math.max(e.hp, 1);
   if (e.needParry && P.parries < 1) e.hp = Math.max(e.hp, 6);
-  const push = { punch: 1.5, biu: 3.4, elbow: 1.0, front: 4.2, side: 7.5, low: 0.6 }[kind];
+  const push = { punch: 1.5, biu: 3.4, elbow: 1.0, front: 4.2, side: 7.5, low: 0.6 }[kind] * (kind === 'side' && P.kChain > 0 ? 0.4 : 1);   // v6.5：连续侧踢每脚只踹退一点，能一直踢中
   e.knock.x += nx * push; e.knock.z += nz * push; e.hitT = 0.3; e.flash = 0.07; e.twist = (P.hand ? 1 : -1) * 0.25;
   let fy = e.sh - 0.05 + rand(-0.08, 0.1);
   if (kind === 'punch') e.lean = Math.min(e.lean + 0.28, 0.7);                              // 打头/胸：后仰
@@ -1192,13 +1254,16 @@ function doDodge() {
   if (holding) dropExt();
   setCd('dodge', 1.1);
   refundFlurry();
+  // v6.5：不再向后滑步 —— 原地侧身闪：脚下只横移半步（约 0.35 m），上身拧转 + 侧倾让开拳路；
+  //       左右由摇杆 / A·D 决定，没推就左右轮流。无敌 0.42 s、完美闪避判定不变
   const pp = P.g.position;
-  let ix = joy.x + (keys.d ? 1 : 0) - (keys.a ? 1 : 0), iy = joy.y + (keys.w ? 1 : 0) - (keys.s ? 1 : 0), dx, dz; const l = Math.hypot(ix, iy);
-  if (l > 0.25) { const fx = Math.sin(yaw), fz = Math.cos(yaw); dx = (fx * iy - fz * ix) / l; dz = (fz * iy + fx * ix) / l; }
-  else { dx = -Math.sin(P.face); dz = -Math.cos(P.face); }
-  P.dodgeT = 0.3; P.dodgeV.set(dx * 7.2, 0, dz * 7.2); P.inv = 0.42; P.dodgeBack = !(l > 0.25);
+  const ix = joy.x + (keys.d ? 1 : 0) - (keys.a ? 1 : 0);
+  const side = Math.abs(ix) > 0.25 ? Math.sign(ix) : (P.dodgeSide = -(P.dodgeSide || -1));   // +1 = 往右闪（镜头视角）
+  const e0 = nearestEnemy(3.2); if (e0) P.face = faceTo(P, e0);
+  const rx = Math.cos(P.face), rz = -Math.sin(P.face);                         // 她自己的右手方向
+  const fyx = -Math.cos(yaw), fyz = Math.sin(yaw), s2 = (rx * fyx + rz * fyz) >= 0 ? side : -side;   // 把镜头的「右」换算到她的左右
+  P.dodgeT = 0.26; P.dodgeV.set(rx * s2 * 1.35, 0, rz * s2 * 1.35); P.inv = 0.42; P.dodgeBack = false; P.dodgeS = s2; P.dodgeT0 = 0.26;
   P.punchT = 0; P.kickT = 0; P.queue = 0; P.kickQ = null; P.flurry = false; P.flurryN = 0; P.kHold = false; P.chainT = 0; stopOne(P); P.fightT = Math.max(P.fightT, 1.5);
-  if (l > 0.25 && !nearestEnemy(3.2)) P.face = Math.atan2(dx, dz);
   sfx.dodge(); dustBurst(pp.x, 0.05, pp.z, 6, 1.4);
   const e = attacker && (attacker.state === 'windup' || (attacker.state === 'strike' && !attacker.struck)) && dist(P, attacker) < 3 ? attacker : null;
   if (e) {
@@ -1381,11 +1446,18 @@ function measureLie(e) {
 function useDown() {
   if (!started || frozen || cutOn || P.state !== 'free') return;
   if (holding) { useHeld = true; return; }
-  if (extAvailable && P.g.position.distanceTo(EXT_POS) < 1.8) { holding = true; sfx.pick(); progress(); }
+  if (extAvailable && extDist() < 1.8) { holding = true; extDown = false; sfx.pick(); progress(); }
 }
+// v6.5：灭火器不再「瞬移回墙上」—— 松手就放在她脚边：没喷完的立着放（还能再捡），喷空了的横倒在地上，一直留在场上
+let extDown = false;
+const extDist = () => Math.hypot(P.g.position.x - ext.position.x, P.g.position.z - ext.position.z);
 function dropExt() {
   holding = false; spraying = false; useHeld = false; sfx.spray(false);
-  ext.rotation.set(0, 0, 0); ext.position.copy(EXT_POS);
+  const f = P.face, empty = !e2.sprayable || e2.ko, p = new V3(P.g.position.x + Math.sin(f + 1.2) * 0.42, 0, P.g.position.z + Math.cos(f + 1.2) * 0.42);
+  moveBody(p, 0, 0, 0.12);
+  ext.position.copy(p); extDown = true;
+  if (empty) { ext.rotation.set(0, f + 0.6, Math.PI / 2); ext.position.y = 0.075; } else ext.rotation.set(0, f, 0);
+  sfx.clatter();
 }
 function updateSpray(dt) {
   spraying = holding && useHeld && P.state === 'free';
@@ -1530,7 +1602,12 @@ function updatePlayer(dt) {
   if (P.counterT > 0) { P.counterT -= dt; if (P.counterT <= 0) comboEl.classList.remove('x2'); }
   P.pakCd -= dt; P.pakT -= dt; P.fightT -= dt; P.hurtT -= dt; P.stun -= dt; P.kickChainT -= dt; P.lean *= Math.exp(-6 * dt);
   P.chainT -= dt; P.inv -= dt; for (const k in CD) CD[k] = Math.max(0, CD[k] - dt);
-  if (P.kHold) { P.kHoldT += dt; if (P.kHoldT >= 0.3) { P.kHold = false; doKick(true); } }             // 长按【踢】→ 回旋踢
+  if (P.kHold) {                                                                                     // v6.5：长按【踢】→ 连续侧踢
+    P.kHoldT += dt;
+    if (P.kHoldT >= 0.25 && P.kickT <= 0 && P.punchT <= 0 && P.state === 'free' && P.stun <= 0 && P.dodgeT <= 0 && !P.flurry) {
+      if (P.kChain >= 5) { P.kHold = false; P.kChain = 0; setCd('s1', 1.6); } else { P.kChain++; startKick('side'); }
+    }
+  }
   P.lock = nearestEnemy(5.5);                                                                        // 自动锁定最近的敌人（脚下红圈）
   if (P.hurtT <= 0 && P.hp < 100) P.hp = Math.min(100, P.hp + 9 * dt);
   if (P.held) P.heldT += dt;
@@ -1538,7 +1615,7 @@ function updatePlayer(dt) {
   let mx = 0, mz = 0, moving = 0;
   const free = P.state === 'free' && started && P.stun <= 0;
   if (free && P.dodgeT > 0) {                                           // 闪避滑步中：只按闪避方向走
-    P.dodgeT -= dt; mx = P.dodgeV.x; mz = P.dodgeV.z; moving = 1;
+    P.dodgeT -= dt; mx = P.dodgeV.x; mz = P.dodgeV.z; moving = 0.25;
     if (tgt) P.face = lerpAngle(P.face, faceTo(P, tgt), 1 - Math.exp(-14 * dt));
     if (Math.random() < dt * 40) puff(0xfff4e2, pp.x, 0.12, pp.z, rand(-0.3, 0.3), rand(0.2, 0.6), rand(-0.3, 0.3), 0.3, 0.12, 0.42, 0.5);
   } else if (free) {
@@ -1589,7 +1666,11 @@ function updatePlayer(dt) {
   if (P.pakT > 0) { const p = 1 - P.pakT / 0.28; setIK(L_, 0.24 - 0.4 * Math.min(p * 2.2, 1), sh, R * 0.85, 1, 0.9); P.twist = -0.2 * Math.sin(p * Math.PI); }
   if (P.charging) { setIK(R_, rand(-0.006, 0.006), sh - 0.08, R * 0.78, 1, 0.5); setIK(L_, 0.06, sh - 0.12, R * 0.5, 1, 0.5); P.bend = 0.05; }
   if (P.state === 'cun') { L_.tw = 0; R_.tw = 0; P.bend = P.cunHit ? 0.15 : 0.03; }
-  if (P.dodgeT > 0) { L_.tw = 0; R_.tw = 0; P.bend = P.dodgeBack ? -0.12 : 0.34; }                    // 滑步：身体压低前冲 / 后撤时略后仰
+  if (P.dodgeT > 0) {                                                                               // v6.5 原地侧身：上身拧开 + 微微压低，前半段拧过去、后半段回正
+    const k = Math.sin(clamp(1 - P.dodgeT / P.dodgeT0, 0, 1) * Math.PI);
+    setIK(L_, 0.12, sh - 0.05, R * 0.55, 0.7, 0.6); setIK(R_, -0.06, sh - 0.1, R * 0.45, 0.7, 0.6);
+    P.twist = -P.dodgeS * 0.75 * k; P.bend = 0.16 * k; P.yawOff = -P.dodgeS * 0.35 * k;
+  } else if (P.yawOff && !cutOn) P.yawOff = 0;
   if (P.state === 'throw') {
     const e = P.throwE, t = clamp(P.throwT / P.throwDur, 0, 1);
     // v6.1：双手抓对方右前臂，从自己右肩上方拉过去；摔出后半段松手
@@ -1603,7 +1684,7 @@ function updatePlayer(dt) {
     else { setIK(R_, -0.2, sh - 0.52, 0.2, 1, 0.5); L_.tw = 0; }
   }
   animate(P, dt);
-  if (holding) { wpos(P.b.rHand, _v1); ext.position.set(_v1.x + Math.sin(P.face) * 0.06, _v1.y - 0.34, _v1.z + Math.cos(P.face) * 0.06); ext.rotation.y = P.face; }
+  if (holding) { wpos(P.b.rHand, _v1); ext.position.set(_v1.x + Math.sin(P.face) * 0.06, _v1.y - 0.34, _v1.z + Math.cos(P.face) * 0.06); ext.rotation.set(0, P.face, 0); }
 }
 
 /* —— 敌人 AI —— */
@@ -1723,7 +1804,7 @@ function updateEnemy(e, dt) {
       if (e.t > 0.8) { e.yawOff = 0; e.state = 'down'; e.t = 0; sfx.thump(); voice(e, 'oof'); addShake(0.15); dustBurst(ep.x, 0.05, ep.z, 6, 1.6); }
       break;
     }
-    case 'down': if (e.t > 2.2) { e.state = 'fade'; e.t = 0; for (const m of e.mats) m.transparent = true; for (const o of e.toon.outlines) o.visible = false; } break;
+    case 'down': if (e.t > 3 && e.t % 9 < 0.02 && Math.random() < 0.5) voice(e, 'oof'); break;      // v6.5：打倒的人一直躺在原地（不再淡出消失），偶尔哼一声
     case 'fade': { const o = Math.max(1 - e.t / 0.8, 0); for (const m of e.mats) m.opacity = o; if (o <= 0) { e.state = 'gone'; e.visible = false; e.g.visible = false; } break; }
   }
   if (e.state === 'bed' || e.state === 'rest' || e.state === 'down' || e.state === 'slump') { e.lean = 0; e.bend = 0; }
@@ -1767,15 +1848,15 @@ function buildCast() {
   grandpa.face = -Math.PI / 2; grandpa.g.position.set(BED.x + 0.1, 0.62, BED.z[2]); layDown(grandpa); animate(grandpa, 0, true); grandpa.static = true; grandpa.lying = true; grandpa.pitchK = 1.08;
 
   senior = makeChar('senior', { name: '师姐', height: 1.65 });
-  senior.g.position.set(-6.9, 0, 4.25); senior.face = Math.PI; senior.g.visible = false; senior.visible = false;
+  senior.g.position.set(-9.4, 0, 4.75); senior.face = Math.PI * 0.6;                       // v6.5：师姐在护士站台子里面 senior.g.visible = false; senior.visible = false;
 
   // 背景：候诊区坐着的人、走廊散步的病号
   const sitters = [[-12.44, -3.12, 0, { kind: 'patient' }], [-11.32, -3.12, 0, { kind: 'bgm', height: 1.72 }],
     [-4.6, -3.12, 0, { kind: 'bgf', height: 1.58 }], [9.88, 1.64, Math.PI, { kind: 'patient', hair: 0x555555 }], [21.3, -1.64, 0, { kind: 'bgm', cloth: 0xc8b090, height: 1.68 }]];
   for (const [x, z, f, o] of sitters) { const c = makeChar(o.kind, { height: 1.66, ...o }); c.g.position.set(x, 0, z); c.face = f; sitPose(c, SEAT_Y); }
   for (const [x, z, dir] of [[18, 0.9, 1], [22.5, -0.8, -1]]) {
-    const c = makeChar('patient', { height: dir > 0 ? 1.68 : 1.63, hair: dir > 0 ? 0xffffff : 0x4a4a4a, pitchK: dir > 0 ? 1 : 0.9 });
-    c.g.position.set(x, 0, z); c.dir = dir; c.face = dir * Math.PI / 2; c.moveAmt = 0.75; walkers.push(c);
+    const c = makeChar('patient', { height: dir > 0 ? 1.68 : 1.63, hair: dir > 0 ? 0xffffff : 0x4a4a4a, pitchK: dir > 0 ? 1 : 0.9, tag: true });   // v6.5：带对白框（被打会喊）
+    c.g.position.set(x, 0, z); c.dir = dir; c.z0 = z; c.hurtT = 0; c.face = dir * Math.PI / 2; c.moveAmt = 0.75; walkers.push(c);
   }
   // 灭火器
   ext = new THREE.Group();
@@ -1915,7 +1996,7 @@ function updateCamera(rdt) {
   if (forceYaw !== null) yaw = lerpAngle(yaw, forceYaw, 1 - Math.exp(-3 * rdt));
   else if (P.tgt && time - lastLook > 1.2 && lookId === null && started) yaw = lerpAngle(yaw, faceTo(P, P.tgt), 1 - Math.exp(-1.6 * rdt));
   const k = 1 - Math.exp(-12 * rdt);
-  camHead.x += (pp.x - camHead.x) * k; camHead.z += (pp.z - camHead.z) * k; camHead.y = 1.42;
+  camHead.x += (pp.x - camHead.x) * k; camHead.z += (pp.z - camHead.z) * k; camHead.y = 1.5;        // v6.5：镜头整体抬高 8 cm
   camZoom *= Math.exp(-2.4 * rdt); shake *= Math.exp(-9 * rdt);
   if (orbT > 0) { const st = Math.min(orbT, rdt); orbT -= rdt; yaw += Math.PI / 6 * st / orbDur; lastLook = time - 0.6; }      // 寸劲 / 过肩摔：环绕 30°
   comboZ += ((P.comboT > 0 && P.combo >= 2 ? Math.min(P.combo, 12) / 12 * 0.3 : 0) - comboZ) * (1 - Math.exp(-4 * rdt));   // 连击越高镜头越近
@@ -1950,7 +2031,7 @@ function updateCamera(rdt) {
   camSq += (sqT - camSq) * (1 - Math.exp(-(sqT > camSq ? 9 : 4) * rdt)); camLift = camSq;
   const sq = ease(camSq);
   camera.position.copy(camHead).addScaledVector(_n, camLen);
-  camera.position.y = lerp(camera.position.y, WH - 0.27, sq);
+  camera.position.y = lerp(camera.position.y, WH0 - 0.27, sq);
   camera.position.x += rx * sx; camera.position.z += rz * sx; camera.position.y += sy;
   if (sq > 0.001) { camera.fov += sq * 17; camera.updateProjectionMatrix(); }
   const fwd = lerp(4, 1.05, sq), side = lerp(0.42, 0.12, sq);
@@ -1980,6 +2061,13 @@ const tagItems = [], tagRects = [];
 function setDisp(el, v) { if (el._d !== v) { el._d = v; el.style.display = v; } }
 function layoutTags() {
   tagItems.sort((a, b) => a.pri - b.pri); tagRects.length = 0;
+  // v6.5：顶部的提示框 / 任务名 / 「闪避！」先占位，对白框和名牌撞上就往下错开（不再压在提示上）
+  for (const el of [hintEl, missionEl, warnEl]) {
+    const on = el === warnEl ? el.style.display === 'block' : el.classList.contains('on') && el.textContent;
+    if (!on || cutOn) continue;
+    const w = el.offsetWidth, x0 = el.offsetLeft - w / 2 - 8, y0 = el.offsetTop - 4;
+    tagRects.push({ x0, x1: x0 + w + 16, y0, y1: el.offsetTop + el.offsetHeight + 8, fixed: el.id });
+  }
   for (const it of tagItems) {
     const t = it.t, key = t.say.textContent + '|' + t.name._d + t.hp._d + t.ex._d + W;
     if (key !== t.key || !t.w) { t.key = key; t.w = t.el.offsetWidth; t.h = t.el.offsetHeight; }
@@ -1991,7 +2079,7 @@ function layoutTags() {
     if (hide !== t.hid) { t.hid = hide; t.el.style.opacity = hide ? '0' : ''; }
     if (hide) continue;
     tagRects.push({ x0, x1, y0: y - h, y1: y });
-    const off = y - it.y; t.oy = t.oy === undefined || Math.abs(off - t.oy) < 0.5 ? off : t.oy + (off - t.oy) * 0.3;
+    const off = y - it.y; t.oy = t.oy === undefined || Math.abs(off - t.oy) < 0.5 || (tagRects[0] && tagRects[0].fixed && it.y + t.oy - h < tagRects[0].y1 && Math.abs(off - t.oy) > 20) ? off : t.oy + (off - t.oy) * 0.3;   // v6.5：往下让开提示框时直接到位，不缓动着穿过提示框
     t.el.style.transform = `translate(${it.x.toFixed(1)}px,${(it.y + t.oy).toFixed(1)}px) translate(-50%,-100%)`;
     const tx = it.sx === undefined ? 0 : Math.round(clamp(it.sx - it.x, -t.w / 2 + 20, t.w / 2 - 20)); if (tx !== t.tx) { t.tx = tx; t.el.style.setProperty('--tx', tx + 'px'); }   // 对白框的尖角始终指向说话人
   }
@@ -2043,7 +2131,7 @@ function updateHUD() {
   bS3.classList.toggle('ready', canThrow); bS3.classList.toggle('dim', !canThrow && CD.s3 <= 0);
   bS1.classList.toggle('charge', P.kHold && P.kHoldT > 0.1);
   bAtk.dataset.n = P.chainT > 0 && P.chain ? P.chain : '';
-  const nearExt = extAvailable && !holding && P.g.position.distanceTo(EXT_POS) < 1.8;
+  const nearExt = extAvailable && !holding && extDist() < 1.8;
   bUse.classList.toggle('hide', !(extAvailable || holding)); bUse.classList.toggle('dim', !(nearExt || holding));
   hpFill.style.width = P.hp + '%';
   drawMini();
@@ -2052,7 +2140,16 @@ function updateHUD() {
 /* ============ 每帧 ============ */
 function updateExtras(dt) {
   for (const c of walkers) {
-    const p = c.g.position; p.x += c.dir * 0.85 * dt;
+    const p = c.g.position;
+    c.lean *= Math.exp(-4 * dt); c.bend *= Math.exp(-3 * dt); c.twist *= Math.exp(-8 * dt);
+    if (c.hurtT > 0) {                                            // v6.5：挨了一下 → 踉跄后退，转过来看着主角，缓一会儿再走
+      c.hurtT -= dt; moveBody(p, c.knock.x * dt, c.knock.z * dt, 0.3); c.knock.multiplyScalar(Math.exp(-7 * dt));
+      c.face = lerpAngle(c.face, faceTo(c, P), 1 - Math.exp(-6 * dt)); c.moveAmt += (0 - c.moveAmt) * (1 - Math.exp(-10 * dt));
+      animate(c, dt); continue;
+    }
+    c.moveAmt += (0.75 - c.moveAmt) * (1 - Math.exp(-4 * dt));
+    if (Math.abs(p.z - c.z0) > 0.05) p.z += (c.z0 - p.z) * (1 - Math.exp(-1.5 * dt));     // 被打偏了慢慢走回原来那条线
+    p.x += c.dir * 0.85 * dt;
     if (p.x > 24.6) c.dir = -1; if (p.x < 16.8) c.dir = 1;
     c.face = lerpAngle(c.face, c.dir * Math.PI / 2, 1 - Math.exp(-4 * dt)); animate(c, dt);
   }
@@ -2069,7 +2166,7 @@ function updateExtras(dt) {
     if (c.blast) {                                                // 被大回旋踢踹飞：身体弓起、四肢甩开，边翻边转往外飞（每人方向 / 高度 / 转法都不一样），撞墙 / 撞天花板 / 飞远了就变成一颗星
       const b = c.blast, f = c.fl; b.t += dt; f.t += dt; b.v.y -= 6.5 * dt; const hit = moveBody(cp, b.v.x * dt, b.v.z * dt, 0.25); cp.y = Math.max(0, cp.y + b.v.y * dt);
       c.flail = Math.min(1, b.t / 0.05); c.rig.rotation.x += b.sx * dt; c.rig.rotation.z += b.sz * dt; c.yawOff += b.sy * dt; c.moveAmt = 0;
-      if ((b.t > 0.2 && (hit || cp.y > WH - 1.15)) || b.t > b.max) { c.gone = true; c.visible = false; c.g.visible = false; twinkle(cp.x, cp.y + 1, cp.z, b.i); dustBurst(cp.x, cp.y + 0.6, cp.z, 5, 2); continue; }
+      if ((b.t > 0.2 && (hit || cp.y > WH0 - 1.15)) || b.t > b.max) { c.gone = true; c.visible = false; c.g.visible = false; twinkle(cp.x, cp.y + 1, cp.z, b.i); dustBurst(cp.x, cp.y + 0.6, cp.z, 5, 2); continue; }
       animate(c, dt); continue;
     }
     if (c.delay > 0) { c.delay -= dt; animate(c, dt); continue; }
@@ -2134,6 +2231,8 @@ function frame(now) {
 
 /* ============ 剧情 ============ */
 async function talk(c, lines, dur = 2.1, tone = 'talk') { for (const l of lines) { say(c, l, dur, tone); await wait(dur + 0.2); } }
+// v6.5：护士站里面 = 弧形台面内侧（圆心 (-8, 6.4)、内半径约 2.7 m）且在背墙前面
+const inStation = () => { const p = P.g.position; return Math.hypot(p.x + 8, p.z - 6.4) < 2.65 && p.z > 3.9 && p.z < 5.5 && p.x > -10.6 && p.x < -5.4; };
 const SKIP_TUT = /[?&]skiptut/.test(location.search);      // 调试用：index.html?skiptut 跳过木人桩教学
 // v6.2：台词全部改成短句对白框；提示缩成一行（新目标出现时弹几秒，卡住 8 秒再出现）；任务名只在开场闪一下
 async function story() {
@@ -2148,7 +2247,7 @@ async function story() {
   await wait(0.5);
   { const n0 = dummy.paks; dummy.teach = true; dummy.swCd = 0.6; setHint('② 出现「闪避！」就点 💨'); await until(() => dummy.paks > n0); dummy.teach = false; }
   await wait(0.6);
-  { const n0 = dummy.kicks; setHint('③ 点 🦵 = 前蹬 · 按住 = 回旋踢'); await until(() => dummy.kicks - n0 >= 2); }
+  { const n0 = dummy.kicks; setHint('③ 点 🦵 = 前蹬 · 按住 = 连环侧踢'); await until(() => dummy.kicks - n0 >= 2); }
   await wait(0.5);
   { const n0 = P.flurryUsed; setHint('④ 点 👊👊👊 = 连环拳'); await until(() => P.flurryUsed > n0 && !P.flurry && P.punchT <= 0 && P.queue === 0); }
   await wait(0.5);
@@ -2188,11 +2287,14 @@ async function story() {
   setHint('去对面墙边，点 🧯 拿灭火器');
   await until(() => holding || e2.ko);
   setMark(e2.g, e2.headH + 0.55); setHint('按住 🧯 对准他喷');
-  await until(() => !e2.sprayable);
+  while (e2.sprayable) {                                          // v6.5：灭火器中途放下了（会留在地上）→ 提示捡回来
+    if (!holding) { setHint('点 🧯 把灭火器捡回来'); setMark(ext, 1.0); await until(() => holding || !e2.sprayable); setMark(e2.g, e2.headH + 0.55); setHint('按住 🧯 对准他喷'); }
+    else await until(() => !holding || !e2.sprayable);
+  }
   setHint('烟灭了！他冲过来了 → 👊');
   await until(() => e2.state === 'fight' || e2.ko);
   if (!e2.ko) { engage(e2); await until(() => e2.ko); }
-  if (holding) dropExt(); extAvailable = false;
+  if (holding) dropExt(); extAvailable = false;                 // v6.5：用完的灭火器留在地上
   setMark(null); setHint(''); await wait(1.3);
   say(P, '禁烟，谢谢配合～', 2.2); await wait(2.6);
 
@@ -2214,8 +2316,8 @@ async function story() {
 
   // —— 结尾
   setMission('下班？');
-  senior.g.visible = true; senior.visible = true; senior.t = 0; setMark(senior.g, senior.headH + 0.55); setHint('回护士站看看');
-  await until(() => dist(P, senior) < 4.2);
+  senior.g.visible = true; senior.visible = true; senior.t = 0; setMark(senior.g, senior.headH + 0.55); setHint('走进护士站里面看看');
+  await until(() => inStation());                                  // v6.5：要从东侧入口走进护士站台子里面才触发结尾
   setMark(null); setHint('');
   senior.stretch = true; senior.t = 0; say(senior, '今天真清静啊～', 2.4);
   await wait(2.7);
@@ -2344,7 +2446,7 @@ async function ending() {
   say(P, '呼……', 1.1);
   await rwait(1.3);
   // ⑥ 最后一格
-  cutPhase = 'panel'; $('cutL1').textContent = '今天，真清静。'; $('cutL2').textContent = '—— 下班！'; cutPanel.classList.add('on'); sfx.stamp();
+  cutPhase = 'panel'; $('cutL1').textContent = L('今天，真清静。'); $('cutL2').textContent = L('—— 下班！'); cutPanel.classList.add('on'); sfx.stamp();
   await rwait(2.6);
   cutPhase = 'end'; frozen = true; ui.style.display = 'none'; $('end').classList.add('on');
 }
@@ -2359,27 +2461,27 @@ intro.addEventListener('pointerdown', e => {
   started = true; intro.classList.add('off'); appEl.classList.add('play');                // v6.3：进入游戏后操作按钮才淡入
 });
 $('again').addEventListener('pointerdown', () => location.reload());
-window.addEventListener('error', e => { const el = $('loadT'); if (el && $('load').style.display !== 'none') el.textContent = '出错了：' + (e.message || e); });
-window.addEventListener('unhandledrejection', e => { const el = $('loadT'); if (el && $('load').style.display !== 'none') el.textContent = '出错了：' + (e.reason && e.reason.message || e.reason); });
-renderer.domElement.addEventListener('webglcontextlost', () => { const el = $('loadT'); if (el) el.textContent = '手机显存不够，画面被系统关掉了，请关掉其他 App 后重开'; $('load').style.display = ''; });
+window.addEventListener('error', e => { const el = $('loadT'); if (el && $('load').style.display !== 'none') el.textContent = L('出错了：') + (e.message || e); });
+window.addEventListener('unhandledrejection', e => { const el = $('loadT'); if (el && $('load').style.display !== 'none') el.textContent = L('出错了：') + (e.reason && e.reason.message || e.reason); });
+renderer.domElement.addEventListener('webglcontextlost', () => { const el = $('loadT'); if (el) el.textContent = L('手机显存不够，画面被系统关掉了，请关掉其他 App 后重开'); $('load').style.display = ''; });
 (async function boot() {
   try {
     const stage = async t => { $('loadT').textContent = t; await new Promise(r => setTimeout(r, 30)); };   // v6.0.1：分阶段让出主线程，手机上不会卡死在 100%
     const [ag, meta, ...gs] = await Promise.all([loadGLB('anims.glb'), fetch('./assets/chars/anims.json').then(r => r.json()), ...CHAR_FILES.map(f => loadGLB((CHAR_GLB[f] || f) + '.glb'))]);
     ANIM = { meta, clips: ag.animations, hip: meta._hip };
-    await stage('正在准备人物…');
+    await stage(L('正在准备人物…'));
     const tPrep = performance.now();
     CHAR_FILES.forEach((f, i) => { TPL[f] = prepTemplate(gs[i]); });
     window.__prepMs = performance.now() - tPrep;
-    await stage('正在布置医院…');
+    await stage(L('正在布置医院…'));
     buildWorld(); buildDummy(); buildCast();
     camHead.set(P.g.position.x, 1.42, P.g.position.z);
-    await stage('正在准备画面…');
+    await stage(L('正在准备画面…'));
     renderer.compile(scene, camera);
     $('load').style.display = 'none'; intro.classList.add('show');
     window.__dbg = { THREE, ANIM, playOne, animate, scene, camera, P, enemies, chars, joy, keys, punchDown, punchUp, doDodge, doFlurry, doGrab, doKick, kickDown, kickUp, CD, resetCd: () => { for (const k in CD) CD[k] = 0; }, dummy, DUMMY, COL, freeAt, useDown, sfx, voice, audioProbe, say, bamText, speedLines, blip, SPEAK, SMP, crowd, ending, senior, MOBILE, smokes, cigState: () => ({ lit: +cigLit.toFixed(2), out: cigOut, dropped: !!cig.dropped, smoke: smokes.filter(p => p.life > 0).length, pool: SMOKE_N, tip: cigTip.toArray().map(v => +v.toFixed(2)) }), useUp: () => { useHeld = false; },
       step: dt => { update(dt); updateCamera(dt); }, TH: [TH_A, TH_B], get cam() { return { camLen, camLift, camSq, yaw, pitch }; }, get tagRects() { return tagRects.map(r => ({ ...r })); }, get s() { return { time, started, frozen, holding, extAvailable, attacker: attacker && attacker.state, yaw, hint: hintObj, hintOn: hintEl.classList.contains('on'), hintText: hintEl.textContent, cut: cutPhase, rtime, play: appEl.classList.contains('play'), missionOn: missionEl.classList.contains('on'), ended: $('end').classList.contains('on'), mark: markTarget && [markTarget.position.x, markTarget.position.z] }; },
-      set turbo(v) { turbo = v; }, set rate(v) { dbgRate = v; }, CAMS, CUT_SPOT, COL, get kickLog() { return kickLog; }, get cutC() { return cutC; }, get cutF() { return cutF; }, set frozen(v) { frozen = v; }, setCam: (y, p) => { yaw = y; pitch = p; lastLook = time + 999; }, tp: (x, z) => { P.g.position.set(x, 0, z); camHead.set(x, 1.42, z); }, EXT_POS, cine: (a,b,c,d,e,f,t=99)=>{cine.pos.set(a,b,c);cine.look.set(d,e,f);cine.t=t;} };
+      set turbo(v) { turbo = v; }, set rate(v) { dbgRate = v; }, CAMS, CUT_SPOT, COL, get kickLog() { return kickLog; }, get cutC() { return cutC; }, get cutF() { return cutF; }, set frozen(v) { frozen = v; }, setCam: (y, p) => { yaw = y; pitch = p; lastLook = time + 999; }, tp: (x, z) => { P.g.position.set(x, 0, z); camHead.set(x, 1.42, z); }, EXT_POS, inStation, walkers, ext, get extDown() { return extDown; }, setLang: v => { setLang(v); applyLang(); }, cine: (a,b,c,d,e,f,t=99)=>{cine.pos.set(a,b,c);cine.look.set(d,e,f);cine.t=t;} };
     story(); requestAnimationFrame(frame);
-  } catch (err) { $('loadT').textContent = '加载失败：' + err.message; console.error(err); }
+  } catch (err) { $('loadT').textContent = L('加载失败：') + err.message; console.error(err); }
 })();

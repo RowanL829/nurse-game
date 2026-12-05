@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="icon" href="data:,">
-<title>温柔小护士 · 医院版 v6.3</title>
+<title>温柔小护士 · 医院版 v6.5</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 html,body{margin:0;height:100%;overflow:hidden;background:#000;position:fixed;inset:0;touch-action:none;
@@ -258,6 +258,54 @@ html,body{margin:0;height:100%;overflow:hidden;background:#000;position:fixed;in
 #end{background:#fff;color:#111;background-image:radial-gradient(rgba(17,17,17,.12) 1.3px,transparent 1.6px);background-size:9px 9px}
 #end h1{font-weight:900;font-size:30px;letter-spacing:2px}
 #again{border:3px solid #111;box-shadow:4px 5px 0 #111;pointer-events:auto}
+
+/* ============ v6.5 统一按键风格（参考原神 / 崩坏3 / 王者荣耀的手游动作 HUD） ============
+   ① 全部半透明深色圆底 + 白色细描边 + 同一套白色线条图标（stroke 3、圆头圆角，见 game.js ICONS）
+   ② 大小分层：主攻击最大（96）→ 技能 / 闪避（62）→ 情景键（灭火器 54）；都 ≥ 44pt 触控下限
+   ③ 技能沿主攻击键外侧一条弧线排开（闪避 → 踢 → 连环拳 → 过肩摔，逆时针，越常用越靠拇指），彼此间隔 ≥ 8px
+   ④ 状态只用描边颜色表达：冷却 = 扇形遮罩 + 秒数；可用大招 = 金色描边呼吸；蓄力 = 橙色描边；按下 = 缩小 + 提亮 */
+.btn{background:rgba(22,18,20,.36);border:2px solid rgba(255,255,255,.8);color:#fff;box-shadow:0 2px 6px rgba(0,0,0,.28),inset 0 0 14px rgba(255,255,255,.07);font-size:12px}
+.btn i{display:flex;align-items:center;justify-content:center;width:60%;height:60%;font-size:0}
+.btn i svg{width:100%;height:100%;display:block;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;overflow:visible;filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.55))}
+.btn.on{background:rgba(255,255,255,.3);transform:scale(.93)}
+#bAtk{right:30px;bottom:28px;width:96px;height:96px;background:rgba(255,92,147,.32);border:3px solid rgba(255,225,236,.95)}
+#bAtk i{width:56%;height:56%}
+#bAtk.on{background:rgba(255,120,165,.55)}
+#bAtk::after{left:2px;top:-2px;font-size:20px;color:#fff;-webkit-text-stroke:4px #e0245e}
+.skill,#bDodge{width:62px;height:62px}
+#bDodge{right:165px;bottom:30px;background:rgba(22,18,20,.36)}
+#bS1{right:147px;bottom:107px}
+#bS2{right:93px;bottom:153px}
+#bS3{right:22px;bottom:160px}
+#bUse{right:246px;bottom:118px;width:54px;height:54px}
+#bUse i{width:58%;height:58%}
+#bS3.ready{background:rgba(255,196,40,.38);border-color:#ffd23a;animation:rdy2 .55s infinite alternate}
+@keyframes rdy2{from{box-shadow:0 0 0 rgba(255,200,40,.9)}to{box-shadow:0 0 18px 4px rgba(255,200,40,.95)}}
+#bS1.charge{background:rgba(255,150,60,.45);border-color:#ffb25a;box-shadow:0 0 18px 5px rgba(255,160,60,.85)}
+.btn .cd{background:conic-gradient(rgba(0,0,0,.6) var(--p,0%),rgba(0,0,0,.12) 0)}
+.btn kbd{background:rgba(255,255,255,.92);color:#2a1a14;right:-4px;top:-6px}
+#joy{background:rgba(22,18,20,.26);border:2px solid rgba(255,255,255,.7)}
+#knob{background:rgba(255,255,255,.6);border:2px solid rgba(255,255,255,.95)}
+/* 左上角：语言切换（加载 / 开场 / 游戏中都能点，记住选择）；小地图和血条往下让一行 */
+#lang{position:absolute;left:12px;top:8px;z-index:70;display:flex;align-items:center;gap:3px;padding:4px 10px;border-radius:999px;background:rgba(22,18,20,.5);border:2px solid rgba(255,255,255,.8);
+  color:rgba(255,255,255,.55);font:800 13px/1 -apple-system,"PingFang SC",sans-serif;pointer-events:auto;cursor:pointer;letter-spacing:.5px}
+#lang b{padding:2px 4px;border-radius:6px}
+#lang b.on{color:#2a1a14;background:#fff}
+#lang:active{transform:scale(.94)}
+#app.cut #lang{display:none}                                     /* 结尾过场里不出现，免得破坏画面 */
+#mini{top:42px}
+#hpbar{top:54px}
+#hpname{top:70px}
+/* 提示里的按键图标：和按钮同一套线条图标，缩成文字大小 */
+#hint .ic{display:inline-flex;width:1.35em;height:1.35em;vertical-align:-.32em;margin:0 1px;border-radius:50%;background:#2a2024;color:#fff;align-items:center;justify-content:center}
+#hint .ic svg{width:74%;height:74%;fill:none;stroke:currentColor;stroke-width:3.4;stroke-linecap:round;stroke-linejoin:round}
+.float .ic{display:none}
+#hint{white-space:nowrap}
+html[lang=en] .tag .say{white-space:normal;width:max-content;max-width:240px;letter-spacing:0}
+html[lang=en] .tag .say.dots{letter-spacing:3px}
+.bam.en span{font-family:"Arial Black","Helvetica Neue",sans-serif;letter-spacing:0}
+html[lang=en] #big{letter-spacing:1px;font-size:50px}
+html[lang=en] #cutPanel p{letter-spacing:2px;font-size:54px}
 </style>
 </head>
 <body>
@@ -269,26 +317,27 @@ html,body{margin:0;height:100%;overflow:hidden;background:#000;position:fixed;in
   <div id="alarm"></div>
   <div id="mission"></div>
   <div id="hint"></div>
-  <div id="warn">闪避！</div>
-  <div id="combo">连击<b>×0</b></div>
+  <div id="warn" data-i18n="闪避！">闪避！</div>
+  <div id="combo"><span data-i18n="连击">连击</span><b>×0</b></div>
   <div id="sub"></div>
   <div id="big"></div>
   <canvas id="mini" width="208" height="208"></canvas>
   <div id="hpbar"><i id="hpfill"></i></div>
   <div id="joy"><div id="knob"></div></div>
-  <div id="hpname">小护士</div>
-  <div class="btn" id="bAtk"><i>👊</i><kbd>J</kbd></div>
-  <div class="btn skill" id="bS1"><i>🦵</i><em class="cd"><b></b></em><kbd>U</kbd></div>
-  <div class="btn skill" id="bS2"><i class="tri"><u>👊</u><u>👊</u><u>👊</u></i><em class="cd"><b></b></em><kbd>I</kbd></div>
-  <div class="btn skill dim" id="bS3"><i class="thr"><svg viewBox="0 0 48 48" fill="none" stroke-linecap="round" stroke-linejoin="round"><g stroke="#4a2a1c" stroke-width="3.4"><circle cx="17" cy="23" r="4" fill="#ffd9c4"/><path d="M17 28v9M17 37l-5 8M17 37l5 8M17 30l-6-9M17 30l8-8"/></g><g stroke="#e0245e" stroke-width="3.4"><circle cx="33" cy="9" r="4" fill="#ffd9c4"/><path d="M28 10 12 14M12 14 4 9M12 14 5 19"/></g><path d="M38 16c5 7 4 15-2 21" stroke="#e0245e" stroke-width="3"/><path d="M40 31l-4.5 6.5-2.5-7.5" stroke="#e0245e" stroke-width="3"/></svg></i><em class="cd"><b></b></em><kbd>O</kbd></div>
-  <div class="btn" id="bDodge"><i>💨</i><em class="cd"><b></b></em><kbd>空格</kbd></div>
-  <div class="btn hide" id="bUse"><i>🧯</i><kbd>E</kbd></div>
+  <div id="hpname" data-i18n="小护士">小护士</div>
+  <div class="btn" id="bAtk"><i data-ic="atk"></i><kbd>J</kbd></div>
+  <div class="btn skill" id="bS1"><i data-ic="kick"></i><em class="cd"><b></b></em><kbd>U</kbd></div>
+  <div class="btn skill" id="bS2"><i data-ic="flurry"></i><em class="cd"><b></b></em><kbd>I</kbd></div>
+  <div class="btn skill dim" id="bS3"><i data-ic="throw"></i><em class="cd"><b></b></em><kbd>O</kbd></div>
+  <div class="btn" id="bDodge"><i data-ic="dodge"></i><em class="cd"><b></b></em><kbd data-i18n="空格">Space</kbd></div>
+  <div class="btn hide" id="bUse"><i data-ic="ext"></i><kbd>E</kbd></div>
+  <div id="lang" title="语言 / Language"><b data-l="zh">中</b><span>/</span><b data-l="en">EN</b></div>
   <div id="cut"><div id="cutBars"></div><div id="cutLines"></div><div id="cutFlash"></div><div id="cutWord"></div><div id="cutPanel"><div id="cutPanelIn"><p id="cutL1"></p><p id="cutL2"></p></div></div></div>
   <div id="fade"></div>
-  <div id="end"><h1>辛苦啦，<br>今天也是超棒的护士 💗</h1><div id="again">再玩一次</div></div>
-  <div id="intro"><p>白班第 10 个小时。</p><p>护士站的呼叫铃又响了。</p><small>—— 点一下屏幕开始 ——</small></div>
-  <div id="load"><div id="loadT">正在进入医院… 0%</div><div class="bar"><i id="loadB"></i></div></div>
+  <div id="end"><h1><span data-i18n="辛苦啦，">辛苦啦，</span><br><span data-i18n="今天也是超棒的护士 💗">今天也是超棒的护士 💗</span></h1><div id="again" data-i18n="再玩一次">再玩一次</div></div>
+  <div id="intro"><p data-i18n="白班第 10 个小时。">白班第 10 个小时。</p><p data-i18n="护士站的呼叫铃又响了。">护士站的呼叫铃又响了。</p><small data-i18n="—— 点一下屏幕开始 ——">—— 点一下屏幕开始 ——</small></div>
+  <div id="load"><div id="loadT">… 0%</div><div class="bar"><i id="loadB"></i></div></div>
 </div>
-<script type="module" src="./game.js?v=640"></script>
+<script type="module" src="./game.js?v=650"></script>
 </body>
 </html>
