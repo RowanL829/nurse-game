@@ -572,9 +572,17 @@ function toonifyBaked(sk, o = {}) {
     m.material = mat; m.frustumCulled = false; m.castShadow = !!o.shadow; m.receiveShadow = false; meshes.push(m);
     outlines.push(addOutline(m, o.outline || 0.0034, 0x6a4034, null, 0.022));
   }
-  return { mats, meshes, outlines, faceU: null, head: null, style: { wide: 1 }, kind: 'baked', expr: 'normal', H: null, baked: true };
+  return { mats, meshes, outlines, faceU: null, head: null, style: { wide: 1 }, kind: 'baked', expr: 'normal', H: null, baked: true, expressionMaps: o.expressionMaps || null, normalMaps: mats.map(m => m.map) };
 }
-export function setFace(c, expr) { if (!c.toon.faceU || c.toon.expr === expr) return; c.toon.expr = expr; c.toon.faceU.value = faceTex(c.toon.kind, expr); }
+export function setFace(c, expr) {
+  if (c.toon.expressionMaps) {
+    const key = expr === 'hurt' || expr === 'ko' ? expr : 'normal';
+    if (c.toon.expr === key) return;
+    c.toon.expr = key;
+    c.toon.mats.forEach((m,i) => { m.map = key === 'normal' ? c.toon.normalMaps[i] : c.toon.expressionMaps[key]; m.needsUpdate = true; });
+    return;
+  }
+  if (!c.toon.faceU || c.toon.expr === expr) return; c.toon.expr = expr; c.toon.faceU.value = faceTex(c.toon.kind, expr); }
 
 /* ============ v6：缝合扫描/生成模型的接缝裂纹 ============ */
 // nurse_hy.glb 减面时 UV 接缝两侧的顶点各自漂移了 0.4–4 mm，脸和衣服上会出现发丝一样的裂缝（能看到模型里面）。

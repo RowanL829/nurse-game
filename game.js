@@ -2,8 +2,8 @@ import * as THREE from './vendor/three.module.js';
 import { GLTFLoader } from './vendor/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from './vendor/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from './vendor/addons/utils/BufferGeometryUtils.js';
-import { toonFrom, addOutline, outlineGroup, toonifyChar, setFace, faceTex, STYLE, healSeams } from './toon.js?v=620';   // v5 卡通渲染；v6 主角换成自带贴图的 nurse_hy.glb
-import { L, getLang, setLang } from './i18n.js?v=680';                                                                        // v6.5 中 / 英双语字典
+import { toonFrom, addOutline, outlineGroup, toonifyChar, setFace, faceTex, STYLE, healSeams } from './toon.js?v=690';   // v5 卡通渲染；v6 主角换成自带贴图的 nurse_hy.glb
+import { L, getLang, setLang } from './i18n.js?v=690';                                                                        // v6.5 中 / 英双语字典
 
 /* ============ 基础 ============ */
 const $ = id => document.getElementById(id);
@@ -64,7 +64,7 @@ const langHooks = [];
 function applyLang() {
   for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = L(el.dataset.i18n);
   for (const b of document.querySelectorAll('#lang b')) b.classList.toggle('on', b.dataset.l === getLang());
-  document.title = getLang() === 'en' ? 'Gentle Nurse · Hospital v6.8' : '温柔小护士 · 医院版 v6.8';
+  document.title = getLang() === 'en' ? 'Gentle Nurse · Hospital v6.9' : '温柔小护士 · 医院版 v6.9';
   for (const f of langHooks) f();
 }
 setLang(getLang()); applyLang();
@@ -762,13 +762,21 @@ function blueUniform(tex) {
   x.putImageData(d, 0, 0);
   const t = new THREE.CanvasTexture(cv); t.flipY = false; t.colorSpace = tex.colorSpace; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; t.wrapS = tex.wrapS; t.wrapT = tex.wrapT; return t;
 }
+// Filled only from the final model handoff; in-progress assets are never selected automatically.
+const HEAD_ASSETS = Object.fromEntries(['e1','m1','m2','e2','e3','patient','bgm','bgf'].map(id => [id, { glb: `${id}_hy5`, hurt: `${id}_hy5_hurt.jpg`, ko: `${id}_hy5_ko.jpg` }]));
+async function loadHeadExpressions() {
+  const out = {};
+  await Promise.all(Object.entries(HEAD_ASSETS).map(async ([id,a]) => {
+    const get = async file => { const t = await texLoader.loadAsync('./assets/chars/' + file); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; return t; };
+    const [hurt,ko] = await Promise.all([get(a.hurt), get(a.ko)]); out[id] = {hurt,ko};
+  })); return out;
+}
 const CHAR_FILES = ['nurse', 'senior', 'e1', 'm1', 'm2', 'e2', 'e3', 'patient', 'bgf', 'bgm'];
 const CHAR_GLB = {
   nurse: 'nurse_hy_v2', senior: 'nurse_hy_v2',   // v6.7：师姐直接用主角模型，衣服在 blueUniform() 里换蓝
                                                      // v6：主角换成混元生成 + 重新绑骨的 nurse_hy.glb（旧 nurse.glb 不再加载）
-  // v6.5 预留：9 个新 NPC（另一个任务在做 assets/chars/*_hy.glb）做好、核对骨架后在这里逐个打开，并把新 kind 加进 CHAR_FILES / VOICE / STYLE
-  // A 组 5 人：e1: 'e1_hy', m1: 'm1_hy', m2: 'm2_hy', e2: 'e2_hy', e3: 'e3_hy',
-  // B 组 4 人：senior: 'senior_hy', patient: 'patient_hy', bgm: 'bgm_hy', bgf: 'bgf_hy',
+  e1: 'e1_hy5', m1: 'm1_hy5', m2: 'm2_hy5', e2: 'e2_hy5', e3: 'e3_hy5',
+  patient: 'patient_hy5', bgm: 'bgm_hy5', bgf: 'bgf_hy5',
 };
 const BN = { hips: 'Hips', spine: 'Spine', spine1: 'Spine1', spine2: 'Spine2', neck: 'Neck', head: 'Head',
   lArm: 'LeftArm', lFore: 'LeftForeArm', lHand: 'LeftHand', rArm: 'RightArm', rFore: 'RightForeArm', rHand: 'RightHand',
@@ -779,6 +787,8 @@ const wpos = (o, v = new V3()) => o.getWorldPosition(v);
 let TPL = {}, ANIM = { meta: {}, clips: [], hip: 0.77 };
 const LOOPS = { idle: 1, fidle: 1, walk: 1, run: 1, scold: 1, phone: 1, sit: 1 };
 function prepTemplate(gltf) {
+  // Blender-authored replacements use mixamorig: names; retarget clips use canonical mixamorig names.
+  gltf.scene.traverse(n => { if (n.name.startsWith('mixamorig:')) n.name = n.name.replace('mixamorig:', 'mixamorig'); });
   const s = gltf.scene; s.updateMatrixWorld(true);
   const b = findBones(s); let top = 0, baked = true;
   s.traverse(m => { if (m.isSkinnedMesh) { m.geometry.computeBoundingBox(); top = Math.max(top, m.geometry.boundingBox.max.y); if (/_skin$/.test(m.material.name || '')) baked = false; } });
@@ -813,7 +823,7 @@ function makeChar(kind, o = {}) {
   if (tpl.baked) inner.position.y = 0;                                    // （鞋底抬高在 animate() 里和下蹲一起算）
   g.add(rig); rig.add(hold); hold.add(inner); scene.add(g);
   const b = findBones(model);
-  const tn = toonifyChar(model, kind, b, o), mats = tn.mats, meshes = tn.meshes;          // v5：卡通材质 + 手绘五官 + 程序化发型 + 描边
+  const tn = toonifyChar(model, kind, b, { ...o, expressionMaps: tpl.expressionMaps }), mats = tn.mats, meshes = tn.meshes;          // v5：卡通材质 + 手绘五官 + 程序化发型 + 描边
   const mixer = new THREE.AnimationMixer(model);
   g.updateMatrixWorld(true);
   const sh = wpos(b.lArm).y, reach = wpos(b.lArm).distanceTo(wpos(b.lFore)) + wpos(b.lFore).distanceTo(wpos(b.lHand));
@@ -997,7 +1007,7 @@ function animate(c, dt, snap = false) {
   // v5：表情（手绘五官贴图切换）
   c.blinkT -= dt; if (c.blinkT < -0.12) c.blinkT = rand(2, 5);
   const st = c.state; let ex = 'normal';
-  if (c.ko || st === 'ko' || st === 'down' || st === 'slump' || st === 'fly' || st === 'rest' || st === 'fade') ex = 'ko';
+  if (c.ko || st === 'ko' || st === 'down' || st === 'slump' || st === 'fly' || st === 'rest' || st === 'bed' || st === 'wall' || st === 'fade') ex = 'ko';
   else if (c.hitT > 0.05 || c.flash > 0 || st === 'kneel' || st === 'stun' || st === 'stagger' || (c === P && (P.stun > 0 || P.hurtT > 1.5))) ex = 'hurt';
   else if (c.blinkT < 0) ex = 'blink';
   else if (c === P) ex = P.fightT > 0 ? 'fight' : 'normal';
@@ -1045,7 +1055,7 @@ function layPose(c) {
     }
     c.layLift = Number.isFinite(lo) ? 0.008-lo : 0; c.layCacheKey = cacheKey;
   }
-  c.inner.position.y = 0; c.rig.position.y = c.PIV + (c.layLift || 0) - c.g.position.y + (c.state === 'bed' ? (c.land?.y || 0.6) : c.state === 'rest' && c.flyTo ? c.flyTo.y - 0.05 : 0); c.g.updateMatrixWorld(true);
+  c.inner.position.y = 0; c.rig.position.y = c.PIV + (c.layLift || 0) - c.g.position.y + (Number.isFinite(c.laySurface) ? c.laySurface : c.state === 'bed' ? (c.land?.y || 0.6) : c.state === 'rest' && c.flyTo ? c.flyTo.y - 0.05 : 0); c.g.updateMatrixWorld(true);
   if (c.groundSlide && c.wallPoseKey !== cacheKey) {
     // A side/curl pose is wider than the wall-pin pose: keep its changing silhouette in the room.
     let maxX=-Infinity;for(const mesh of c.meshes)if(mesh.isSkinnedMesh)for(let i=0;i<mesh.geometry.attributes.position.count;i++){mesh.getVertexPosition(i,_gv);_gv.applyMatrix4(mesh.matrixWorld);maxX=Math.max(maxX,_gv.x);}
@@ -1583,10 +1593,10 @@ function throwPin(e) {
 }
 // 量一下这个人躺平（倒地剪辑最后一帧）时胯骨相对脚下原点的位置（面朝 0 时的局部坐标）
 function measureLie(e) {
-  const sp = e.g.position.clone(), sf = e.face;
+  const sp = e.g.position.clone(), sf = e.face, rq = e.rig.quaternion.clone(), ry = e.rig.position.y, gf = e.gfix;
   e.g.position.set(0, 0, 0); e.face = 0; layDown(e); animate(e, 0, true); e.g.updateMatrixWorld(true); e.lieHip = wpos(e.b.hips).clone();
   { let low = 9; for (const bn of THROW_LOW) { const y = wpos(e.b[bn], _v2).y; if (y < low) low = y; } e.lieLift = clamp(0.035 * e.s - low, 0, 0.12); e.lieHip.y += e.lieLift; }   // v6.4：躺姿里最低的骨骼（脚踝）抬到离地 3.5 cm（骨骼在脚踝中心，鞋底正好贴地），大块头不再脚陷进地里
-  e.one = null; e.ow.fall = 0; act(e, 'fall').setEffectiveWeight(0); e.g.position.copy(sp); e.face = sf; animate(e, 0, true);
+  e.one = null; e.ow.fall = 0; act(e, 'fall').setEffectiveWeight(0); e.g.position.copy(sp); e.face = sf; e.rig.quaternion.copy(rq); e.rig.position.y = ry; e.gfix = gf; e.lay = 0; e.layStatic = false; e.layCacheKey = null; animate(e, 0, true);
 }
 // —— 灭火器 ——
 function useDown() {
@@ -1991,7 +2001,10 @@ function buildCast() {
   buildCig();                                                    // v6.2：任务 2 只是在禁烟牌下抽烟（右手夹着一根大号香烟）
 
   grandpa = makeChar('patient', { name: '靠窗的大爷', height: 1.66 });
-  grandpa.face = -Math.PI / 2; grandpa.g.position.set(BED.x + 0.1, 0.62, BED.z[2]); layDown(grandpa); animate(grandpa, 0, true); grandpa.static = true; grandpa.lying = true; grandpa.pitchK = 1.08;
+  grandpa.face = -Math.PI / 2; grandpa.g.position.set(BED.x + 0.1, 0.62, BED.z[2]); grandpa.laySurface = 0.62; grandpa.layStyle = 0; layDown(grandpa); animate(grandpa, 0, true);
+  // A fall clip's root is not its lying silhouette centre: place this stationary patient on the mattress.
+  { const box = new THREE.Box3(), v = new V3(); grandpa.g.updateMatrixWorld(true); for (const m of grandpa.meshes) if (m.isSkinnedMesh) for (let i=0;i<m.geometry.attributes.position.count;i++) { m.getVertexPosition(i,v); box.expandByPoint(v.applyMatrix4(m.matrixWorld)); } const mid=box.getCenter(v); grandpa.g.position.x += BED.x-mid.x; grandpa.g.position.z += BED.z[2]-mid.z; grandpa.g.updateMatrixWorld(true); }
+  grandpa.static = true; grandpa.lying = true; grandpa.pitchK = 1.08;
 
   senior = makeChar('senior', { name: '师姐', height: 1.65 });
   { const cache = new Map(); for (const m of senior.mats) if (m.map) { if (!cache.has(m.map)) cache.set(m.map, blueUniform(m.map)); m.map = cache.get(m.map); m.needsUpdate = true; } }   // v6.7：蓝色护士服
@@ -2711,11 +2724,16 @@ renderer.domElement.addEventListener('webglcontextlost', () => { const el = $('l
 (async function boot() {
   try {
     const stage = async t => { $('loadT').textContent = t; await new Promise(r => setTimeout(r, 30)); };   // v6.0.1：分阶段让出主线程，手机上不会卡死在 100%
-    const [ag, meta, ...gs] = await Promise.all([loadGLB('anims.glb'), fetch('./assets/chars/anims.json').then(r => r.json()), ...CHAR_FILES.map(f => loadGLB((CHAR_GLB[f] || f) + '.glb'))]);
+    const [ag, meta, expressions, ...gs] = await Promise.all([loadGLB('anims.glb'), fetch('./assets/chars/anims.json').then(r => r.json()), loadHeadExpressions(), ...CHAR_FILES.map(f => loadGLB((HEAD_ASSETS[f]?.glb || CHAR_GLB[f] || f) + '.glb'))]);
+    for (const id of Object.keys(HEAD_ASSETS)) if (!CHAR_FILES.includes(id) || !VOICE[id] || !STYLE[id]) throw new Error('Missing character registry: ' + id);
     ANIM = { meta, clips: ag.animations, hip: meta._hip };
     await stage(L('正在准备人物…'));
     const tPrep = performance.now();
-    CHAR_FILES.forEach((f, i) => { TPL[f] = prepTemplate(gs[i]); });
+    CHAR_FILES.forEach((f, i) => { TPL[f] = prepTemplate(gs[i]); TPL[f].expressionMaps = expressions[f] || null; });
+    for (const [id,maps] of Object.entries(expressions)) {
+      let normal; TPL[id].scene.traverse(m => { if (m.isSkinnedMesh && m.material.map) normal = m.material.map; });
+      for (const t of Object.values(maps)) { t.wrapS = normal.wrapS; t.wrapT = normal.wrapT; t.magFilter = normal.magFilter; t.anisotropy = 1; t.needsUpdate = true; renderer.initTexture(t); }
+    }
     window.__prepMs = performance.now() - tPrep;
     await stage(L('正在布置医院…'));
     buildWorld(); buildDummy(); buildCast();
@@ -2723,7 +2741,7 @@ renderer.domElement.addEventListener('webglcontextlost', () => { const el = $('l
     await stage(L('正在准备画面…'));
     renderer.compile(scene, camera);
     $('load').style.display = 'none'; intro.classList.add('show');
-    window.__dbg = { endingAudit, layDown, THREE, ANIM, camBlock, renderer, playOne, animate, scene, camera, P, enemies, chars, joy, keys, punchDown, punchUp, doDodge, doFlurry, doGrab, doKick, kickDown, kickUp, CD, resetCd: () => { for (const k in CD) CD[k] = 0; }, dummy, DUMMY, COL, freeAt, useDown, sfx, voice, audioProbe, say, bamText, speedLines, blip, SPEAK, SMP, crowd, ending, senior, MOBILE, smokes, cigState: () => ({ lit: +cigLit.toFixed(2), out: cigOut, dropped: !!cig.dropped, smoke: smokes.filter(p => p.life > 0).length, pool: SMOKE_N, tip: cigTip.toArray().map(v => +v.toFixed(2)) }), useUp: () => { useHeld = false; },
+    window.__dbg = { HEAD_ASSETS, CHAR_GLB, CHAR_FILES, VOICE, STYLE, TPL, makeChar, setFace, endingAudit, layDown, THREE, ANIM, camBlock, renderer, playOne, animate, scene, camera, P, enemies, chars, joy, keys, punchDown, punchUp, doDodge, doFlurry, doGrab, doKick, kickDown, kickUp, CD, resetCd: () => { for (const k in CD) CD[k] = 0; }, dummy, DUMMY, COL, freeAt, useDown, sfx, voice, audioProbe, say, bamText, speedLines, blip, SPEAK, SMP, crowd, ending, senior, MOBILE, smokes, cigState: () => ({ lit: +cigLit.toFixed(2), out: cigOut, dropped: !!cig.dropped, smoke: smokes.filter(p => p.life > 0).length, pool: SMOKE_N, tip: cigTip.toArray().map(v => +v.toFixed(2)) }), useUp: () => { useHeld = false; },
       step: dt => { update(dt); updateCamera(dt); }, TH: [TH_A, TH_B], get cam() { return { camLen, camLift, camSq, yaw, pitch, camSlide }; }, get tagRects() { return tagRects.map(r => ({ ...r })); }, get s() { return { time, started, frozen, holding, extAvailable, attacker: attacker && attacker.state, yaw, hint: hintObj, hintOn: hintEl.classList.contains('on'), hintText: hintEl.textContent, cut: cutPhase, rtime, play: appEl.classList.contains('play'), missionOn: missionEl.classList.contains('on'), ended: $('end').classList.contains('on'), mark: markTarget && [markTarget.position.x, markTarget.position.z] }; },
       set turbo(v) { turbo = v; }, set rate(v) { dbgRate = v; }, CAMS, CUT_SPOT, COL, get kickLog() { return kickLog; }, get cutC() { return cutC; }, get cutF() { return cutF; }, set frozen(v) { frozen = v; }, setCam: (y, p) => { yaw = y; pitch = p; lastLook = time + 999; }, freeCam: () => { lastLook = -9; }, sceneTex: () => ({ sign: !!SIGN_EN, board: !!BOARD_EN, n: boardMats.length, on: boardMats.map(m => m.map === BOARD_EN), img: BOARD_TEX.image && (BOARD_TEX.image.width + 'x' + BOARD_TEX.image.height) }), sitters, get lay() { return chars.filter(c => c.lay > 0.5).length; }, tp: (x, z) => { P.g.position.set(x, 0, z); camHead.set(x, 1.42, z); }, EXT_POS, inStation, walkers, ext, get extDown() { return extDown; }, setLang: v => { setLang(v); applyLang(); }, cine: (a,b,c,d,e,f,t=99)=>{cine.pos.set(a,b,c);cine.look.set(d,e,f);cine.t=t;} };
     story(); requestAnimationFrame(frame);
