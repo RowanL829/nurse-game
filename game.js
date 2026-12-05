@@ -1,24 +1,33 @@
 import * as THREE from './vendor/three.module.js';
+import { GLTFLoader } from './vendor/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from './vendor/addons/environments/RoomEnvironment.js';
+import * as SkeletonUtils from './vendor/addons/utils/SkeletonUtils.js';
+import { mergeGeometries } from './vendor/addons/utils/BufferGeometryUtils.js';
 
 /* ============ 基础 ============ */
 const $ = id => document.getElementById(id);
 const app = $('app'), ui = $('ui'), hintEl = $('hint'), bigEl = $('big');
-const V3 = THREE.Vector3;
+const V3 = THREE.Vector3, Q4 = THREE.Quaternion;
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+const ease = k => k * k * (3 - 2 * k);
 function lerpAngle(a, b, k) {
   const d = ((b - a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
   return a + d * k;
 }
+const MOBILE = matchMedia('(pointer:coarse)').matches;
 
 let W = 1, H = 1, rot = false;
-const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MOBILE ? 1.5 : 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xffe3ec);
-const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 120);
+scene.background = new THREE.Color(0x0b0d10);
+const camera = new THREE.PerspectiveCamera(58, 1, 0.12, 80);
 
 function resize() {
   const pw = window.innerWidth, ph = window.innerHeight;
@@ -32,17 +41,21 @@ function resize() {
 window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', () => setTimeout(resize, 300));
 resize();
-// 屏幕坐标 -> 游戏坐标（处理竖屏旋转）
 const mapPt = e => rot ? { x: e.clientY, y: window.innerWidth - e.clientX } : { x: e.clientX, y: e.clientY };
 
-/* ============ 灯光 ============ */
-const hemi = new THREE.HemisphereLight(0xffffff, 0xffd0dc, 2.1);
+/* ============ 灯光：环境贴图 + 冷白顶光 ============ */
+{
+  const pm = new THREE.PMREMGenerator(renderer);
+  scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+  pm.dispose();
+}
+const hemi = new THREE.HemisphereLight(0xf4f8ff, 0xd6d0c6, 1.35);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xfff4e6, 2.0);
+const sun = new THREE.DirectionalLight(0xf4f8ff, 1.0);
 sun.castShadow = true;
-sun.shadow.mapSize.set(1024, 1024);
-Object.assign(sun.shadow.camera, { left: -10, right: 10, top: 10, bottom: -10, near: 1, far: 40 });
-sun.shadow.bias = -0.002;
+sun.shadow.mapSize.set(MOBILE ? 1024 : 2048, MOBILE ? 1024 : 2048);
+Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 1, far: 20 });
+sun.shadow.bias = -0.0015; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
 
 /* ============ 音效（WebAudio 合成） ============ */
@@ -54,15 +67,15 @@ function initAudio() {
     const d = noiseBuf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     const src = ac.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
-    const f = ac.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 1800;
+    const f = ac.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 2200;
     sprayGain = ac.createGain(); sprayGain.gain.value = 0;
     src.connect(f).connect(sprayGain).connect(ac.destination); src.start();
   } catch (e) { ac = null; }
 }
-function noise(type, f0, f1, vol, dur) {
+function noise(type, f0, f1, vol, dur, q = 1) {
   if (!ac) return;
   const t = ac.currentTime, s = ac.createBufferSource(); s.buffer = noiseBuf;
-  const f = ac.createBiquadFilter(); f.type = type;
+  const f = ac.createBiquadFilter(); f.type = type; f.Q.value = q;
   f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + dur);
   const g = ac.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
   s.connect(f).connect(g).connect(ac.destination); s.start(t, Math.random() * 0.5, dur + 0.05);
@@ -75,294 +88,670 @@ function tone(type, f0, f1, vol, dur, delay = 0) {
   o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur + 0.02);
 }
 const sfx = {
-  whoosh: () => noise('bandpass', 500, 1800, 0.12, 0.12),
-  punch: big => { noise('bandpass', 1400, 500, 0.6, 0.09); tone('sine', big ? 220 : 170, 55, 0.7, 0.13); },
-  slam: () => { noise('lowpass', 900, 120, 1.0, 0.35); tone('sine', 110, 32, 1.0, 0.4); },
+  whoosh: () => noise('bandpass', 500, 1500, 0.06, 0.08),
+  // 拳肉闷响：低通噪声 + 低频正弦
+  punch: n => { noise('lowpass', 900 + (n % 3) * 120, 220, 0.55, 0.07); tone('sine', 150 + (n % 2) * 25, 60, 0.6, 0.09); },
+  // 拍手脆响
+  clap: () => { noise('bandpass', 2600, 1800, 1.0, 0.06, 2); noise('highpass', 4000, 3000, 0.5, 0.03); tone('square', 1900, 900, 0.12, 0.04); },
+  // 寸劲重低音
+  cun: () => { tone('sine', 95, 28, 1.0, 0.7); tone('sine', 190, 40, 0.5, 0.25); noise('lowpass', 700, 80, 0.9, 0.35); },
+  slam: () => { noise('lowpass', 900, 100, 1.0, 0.4); tone('sine', 100, 30, 1.0, 0.5); },
   thump: () => { noise('lowpass', 500, 100, 0.5, 0.2); tone('sine', 90, 40, 0.5, 0.2); },
-  ding: () => { tone('sine', 1320, 1320, 0.25, 0.7); tone('sine', 1056, 1056, 0.25, 0.9, 0.28); },
-  dizzy: () => tone('triangle', 900, 180, 0.2, 0.6),
-  push: () => tone('square', 200, 120, 0.08, 0.1),
-  pick: () => { tone('square', 500, 800, 0.1, 0.1); tone('square', 800, 1100, 0.1, 0.12, 0.09); },
-  alarm: () => { for (let i = 0; i < 7; i++) tone('square', i % 2 ? 620 : 830, i % 2 ? 620 : 830, 0.1, 0.3, i * 0.32); },
-  spray: on => { if (ac && sprayGain) sprayGain.gain.setTargetAtTime(on ? 0.22 : 0, ac.currentTime, 0.04); },
+  warn: () => { tone('square', 880, 880, 0.07, 0.08); tone('square', 1175, 1175, 0.07, 0.1, 0.09); },
+  ding: () => { tone('sine', 1320, 1320, 0.22, 0.7); tone('sine', 1056, 1056, 0.22, 0.9, 0.28); },
+  pick: () => { noise('bandpass', 1800, 900, 0.3, 0.08); tone('triangle', 300, 200, 0.2, 0.1); },
+  clatter: () => { noise('bandpass', 3000, 1500, 0.3, 0.12, 3); },
+  alarm: () => { for (let i = 0; i < 8; i++) tone('square', i % 2 ? 620 : 830, i % 2 ? 620 : 830, 0.09, 0.3, i * 0.32); },
+  spray: on => { if (ac && sprayGain) sprayGain.gain.setTargetAtTime(on ? 0.25 : 0, ac.currentTime, 0.04); },
 };
 
-/* ============ 场景搭建 ============ */
-const lam = c => new THREE.MeshLambertMaterial({ color: c });
-function box(w, h, d, c, x, y, z, parent = scene, shadow = true) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), typeof c === 'number' ? lam(c) : c);
-  m.position.set(x, y, z); m.castShadow = shadow; m.receiveShadow = true; parent.add(m); return m;
+/* ============ 贴图 ============ */
+const manager = new THREE.LoadingManager();
+manager.onProgress = (_u, n, total) => {
+  const p = Math.round(n / total * 100);
+  $('loadT').textContent = `正在进入医院… ${p}%`; $('loadB').style.width = p + '%';
+};
+const texLoader = new THREE.TextureLoader(manager);
+function loadTex(file, srgb) {
+  const t = texLoader.load('./assets/tex/' + file);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }
-function cyl(r1, r2, h, c, x, y, z, parent = scene) {
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, h, 14), typeof c === 'number' ? lam(c) : c);
-  m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m;
-}
+texLoader.load('./assets/tex/plaster_diff.jpg', t => {
+  const c = document.createElement('canvas'); c.width = c.height = 512; const x = c.getContext('2d');
+  x.drawImage(t.image, 0, 0, 512, 512); x.fillStyle = 'rgba(255,255,255,0.8)'; x.fillRect(0, 0, 512, 512);
+  const m = new THREE.CanvasTexture(c); m.colorSpace = THREE.SRGBColorSpace; m.wrapS = m.wrapT = THREE.RepeatWrapping; m.anisotropy = 4;
+  M.plaster.map = m; M.plaster.needsUpdate = true;
+});
 const FONT = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif';
-function tex(draw, w = 512, h = 256) {
+function canvasTex(w, h, draw) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   draw(c.getContext('2d'), w, h);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
-function labelTex(text, bg, fg) {
-  return tex((x, w, h) => {
-    x.fillStyle = bg; x.fillRect(0, 0, w, h);
-    x.fillStyle = fg; x.font = 'bold 120px ' + FONT; x.textAlign = 'center'; x.textBaseline = 'middle';
-    x.fillText(text, w / 2, h / 2 + 6);
+function textTex(text, o = {}) {
+  const w = o.w || 512, h = o.h || 128;
+  return canvasTex(w, h, x => {
+    x.fillStyle = o.bg || '#2b3138'; x.fillRect(0, 0, w, h);
+    if (o.border) { x.strokeStyle = o.border; x.lineWidth = 8; x.strokeRect(4, 4, w - 8, h - 8); }
+    x.fillStyle = o.fg || '#fff'; x.font = `${o.weight || 'bold'} ${o.size || Math.round(h * 0.56)}px ${FONT}`;
+    x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, w / 2, h / 2 + 2);
   });
 }
-function signMesh(t, w, h, x, y, z, ry) {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t }));
-  m.position.set(x, y, z); m.rotation.y = ry; scene.add(m); return m;
-}
 
-// 可行走区域（x1,z1,x2,z2）：护士站 / 走廊 / 病房
-const RECTS = [[-12, -5, -2, 5], [-3, -2, 11, 2], [10, -5, 22, 5]];
-const OBST = [];   // 家具碰撞盒
-const BED_X = 14, blinkers = [];   // 靠窗床的 x；呼叫铃闪灯
-const inside = (x, z, r) => RECTS.some(q => x >= q[0] + r && x <= q[2] - r && z >= q[1] + r && z <= q[3] - r);
-function moveBody(p, dx, dz, r) {
-  const ox = p.x, oz = p.z;
-  if (inside(p.x + dx, p.z, r)) p.x += dx;
-  if (inside(p.x, p.z + dz, r)) p.z += dz;
-  for (const o of OBST) {
-    if (p.x > o[0] - r && p.x < o[2] + r && p.z > o[1] - r && p.z < o[3] + r) {
-      const a = p.x - (o[0] - r), b = (o[2] + r) - p.x, c = p.z - (o[1] - r), d = (o[3] + r) - p.z;
-      const m = Math.min(a, b, c, d);
-      if (m === a) p.x = o[0] - r; else if (m === b) p.x = o[2] + r; else if (m === c) p.z = o[1] - r; else p.z = o[3] + r;
-    }
-  }
-  if (!inside(p.x, p.z, r - 0.01)) { p.x = ox; p.z = oz; }
-}
-
-(function buildWorld() {
-  // 地板
-  const floor = (x1, z1, x2, z2, c) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(x2 - x1, z2 - z1), lam(c));
-    m.rotation.x = -Math.PI / 2; m.position.set((x1 + x2) / 2, 0, (z1 + z2) / 2); m.receiveShadow = true; scene.add(m);
-  };
-  floor(-12, -5, -2, 5, 0xf6ead9); floor(-2, -2, 10, 2, 0xdcebf2); floor(10, -5, 22, 5, 0xe3f2df);
-  // 墙：单面朝内，镜头在墙外时自动看穿
-  const mUp = lam(0xfffaf2), mLow = lam(0xa9dcd3), mLowPink = lam(0xffc4d8);
-  const wall = (x1, z1, x2, z2, nx, nz, low = mLow) => {
-    const L = Math.hypot(x2 - x1, z2 - z1), ry = Math.atan2(nx, nz);
-    const mk = (h, y, m) => {
-      const p = new THREE.Mesh(new THREE.PlaneGeometry(L, h), m);
-      p.position.set((x1 + x2) / 2, y, (z1 + z2) / 2); p.rotation.y = ry; p.receiveShadow = true; scene.add(p);
-    };
-    mk(1, 0.5, low); mk(2.2, 2.1, mUp);
-  };
-  // 护士站
-  wall(-12, -5, -12, 5, 1, 0, mLowPink); wall(-12, -5, -2, -5, 0, 1, mLowPink); wall(-12, 5, -2, 5, 0, -1, mLowPink);
-  wall(-2, -5, -2, -2, -1, 0, mLowPink); wall(-2, 2, -2, 5, -1, 0, mLowPink);
-  // 走廊
-  wall(-2, -2, 10, -2, 0, 1); wall(-2, 2, 10, 2, 0, -1);
-  // 病房
-  wall(10, -5, 10, -2, 1, 0); wall(10, 2, 10, 5, 1, 0); wall(22, -5, 22, 5, -1, 0);
-  wall(10, -5, 22, -5, 0, 1); wall(10, 5, 22, 5, 0, -1);
-
-  // —— ① 护士站：柜台、电脑、呼叫铃面板
-  box(4.2, 1.0, 0.8, 0xffffff, -6, 0.5, -2.6);
-  box(4.4, 0.08, 1.0, 0xff9ec4, -6, 1.04, -2.6);
-  OBST.push([-8.1, -3.0, -3.9, -2.2]);
-  box(0.7, 0.45, 0.05, 0x333a44, -7, 1.45, -2.7);                                   // 显示器
-  box(0.62, 0.37, 0.02, new THREE.MeshBasicMaterial({ color: 0x9fe3ff }), -7, 1.45, -2.735);
-  box(0.08, 0.2, 0.08, 0x333a44, -7, 1.18, -2.7); box(0.5, 0.03, 0.2, 0xdddddd, -7, 1.1, -2.4);
-  box(0.3, 0.25, 0.25, 0xfff2a8, -4.8, 1.2, -2.6);                                  // 病历夹
-  signMesh(labelTex('护士站', '#ff7fae', '#ffffff'), 2.4, 1.0, -6, 2.55, -4.98, 0);
-  box(1.4, 0.9, 0.08, 0x3b4252, -9.5, 1.9, -4.95);                                  // 呼叫铃面板
-  for (let i = 0; i < 8; i++) {
-    const on = i === 2 || i === 5;
-    const l = box(0.16, 0.16, 0.04, new THREE.MeshBasicMaterial({ color: on ? 0xff3344 : 0x3d6b4a }), -10 + (i % 4) * 0.33, 2.08 - (i >> 2) * 0.36, -4.9, scene, false);
-    if (on) blinkers.push(l);
-  }
-
-  // —— ② 走廊：候诊椅、禁烟牌、灭火器
-  for (let i = 0; i < 3; i++) {
-    const x = 6.4 + i * 0.95;
-    box(0.85, 0.1, 0.7, 0x3d8fe0, x, 0.5, 1.5); box(0.85, 0.7, 0.1, 0x3d8fe0, x, 0.9, 1.85);
-    box(0.08, 0.5, 0.08, 0x9aa3ad, x - 0.3, 0.25, 1.5); box(0.08, 0.5, 0.08, 0x9aa3ad, x + 0.3, 0.25, 1.5);
-  }
-  OBST.push([5.95, 1.15, 8.75, 2]);
-  signMesh(tex((x, w, h) => {
-    x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
-    x.strokeStyle = '#e02020'; x.lineWidth = 14; x.strokeRect(7, 7, w - 14, h - 14);
-    x.fillStyle = '#444'; x.fillRect(72, 114, 88, 20); x.fillStyle = '#e8a030'; x.fillRect(160, 114, 22, 20);
-    x.lineWidth = 16; x.beginPath(); x.arc(128, 124, 82, 0, 7); x.stroke();
-    x.beginPath(); x.moveTo(70, 66); x.lineTo(186, 182); x.stroke();
-    x.fillStyle = '#e02020'; x.font = 'bold 62px ' + FONT; x.textAlign = 'center'; x.textBaseline = 'middle';
-    x.fillText('禁止吸烟', 365, 128);
-  }), 1.5, 0.75, 5, 2.0, -1.98, 0);
-  signMesh(labelTex('← 护士站', '#5aa9e6', '#ffffff'), 1.3, 0.5, 0.5, 2.5, -1.98, 0);
-  signMesh(labelTex('病房 →', '#6cc08b', '#ffffff'), 1.3, 0.5, 8.5, 2.5, -1.98, 0);
-
-  // —— ③ 病房：两张病床、窗户、输液架
-  const bed = x => {
-    box(1.25, 0.3, 2.4, 0xffffff, x, 0.38, -3.7); box(1.15, 0.14, 2.3, 0xcfe9ff, x, 0.57, -3.7);
-    box(0.7, 0.12, 0.42, 0xffffff, x, 0.68, -4.55, scene, false);
-    box(1.15, 0.06, 1.0, 0x9fd0f5, x, 0.66, -3.05, scene, false);
-    box(1.3, 1.0, 0.08, 0xdfe6ee, x, 0.6, -4.92); box(1.3, 0.6, 0.08, 0xdfe6ee, x, 0.4, -2.48);
-    OBST.push([x - 0.65, -5, x + 0.65, -2.45]);
-    box(0.5, 0.6, 0.5, 0xf4e3c8, x + 1.05, 0.3, -4.6);                               // 床头柜
-    OBST.push([x + 0.8, -5, x + 1.3, -4.35]);
-    cyl(0.03, 0.03, 1.9, 0xb8c0c8, x - 0.95, 0.95, -4.5); cyl(0.22, 0.25, 0.05, 0xb8c0c8, x - 0.95, 0.03, -4.5); // 输液架
-    box(0.4, 0.03, 0.03, 0xb8c0c8, x - 0.95, 1.88, -4.5, scene, false);
-    const bag = box(0.18, 0.28, 0.06, new THREE.MeshLambertMaterial({ color: 0xbff0ff, transparent: true, opacity: 0.75 }), x - 0.8, 1.68, -4.5, scene, false);
-    bag.castShadow = false;
-  };
-  bed(BED_X); bed(19);
-  box(2.6, 1.4, 0.02, new THREE.MeshBasicMaterial({ color: 0x9fdcff }), BED_X, 2.0, -4.97, scene, false);   // 窗
-  box(2.8, 0.1, 0.08, 0xffffff, BED_X, 2.72, -4.95); box(2.8, 0.1, 0.08, 0xffffff, BED_X, 1.28, -4.95);
-  box(0.1, 1.5, 0.08, 0xffffff, BED_X - 1.35, 2.0, -4.95); box(0.1, 1.5, 0.08, 0xffffff, BED_X + 1.35, 2.0, -4.95);
-  box(0.06, 1.4, 0.06, 0xffffff, BED_X, 2.0, -4.95);
-  box(0.5, 0.3, 0.02, new THREE.MeshBasicMaterial({ color: 0xffffff }), BED_X - 0.6, 2.3, -4.955, scene, false); // 云
-  signMesh(labelTex('靠窗床', '#ffd56b', '#8a5a00'), 0.9, 0.38, BED_X + 1.9, 2.3, -4.98, 0);
-})();
-
-/* ============ 角色 ============ */
-const people = [];
-const CEN = 0.85;   // rig 轴心高度（腰），倒地/翻转绕这里转
-function makePerson(o) {
-  const g = new THREE.Group(), rig = new THREE.Group(), b = new THREE.Group();
-  rig.position.y = CEN; b.position.y = -CEN; g.add(rig); rig.add(b);
-  const mats = [];
-  const M = c => { const m = lam(c); m.userData.c = new THREE.Color(c); mats.push(m); return m; };
-  const mShirt = M(o.shirt), mPants = M(o.pants), mSkin = M(o.skin || 0xffd9b8), mDark = M(0x222222), mHair = M(o.hair || 0x2a1a12), mShoe = M(o.shoe || 0x333333);
-  const add = (geo, m, x, y, z, p = b) => { const k = new THREE.Mesh(geo, m); k.position.set(x, y, z); k.castShadow = true; p.add(k); return k; };
-  const w = o.wide || 1;
-  add(new THREE.CapsuleGeometry(0.3 * w, 0.4, 4, 12), mShirt, 0, 0.98, 0);
-  add(new THREE.SphereGeometry(0.3, 16, 12), mSkin, 0, 1.56, 0);
-  for (const s of [-1, 1]) {
-    add(new THREE.SphereGeometry(0.042, 8, 6), mDark, s * 0.11, 1.58, 0.27);
-    if (o.angry) add(new THREE.BoxGeometry(0.15, 0.04, 0.02), mDark, s * 0.11, 1.675, 0.275).rotation.z = s * 0.45;
-    if (o.blush) add(new THREE.SphereGeometry(0.05, 8, 6), M(0xff8fa3), s * 0.19, 1.5, 0.22).scale.z = 0.4;
-  }
-  add(new THREE.BoxGeometry(o.angry ? 0.14 : 0.08, 0.035, 0.02), mDark, 0, 1.45, 0.285);
-  if (!o.bald) add(new THREE.SphereGeometry(0.315, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), mHair, 0, 1.58, -0.02).rotation.x = -0.3;
-  if (o.hat) {
-    add(new THREE.SphereGeometry(0.12, 8, 6), mHair, 0, 1.62, -0.31);
-    add(new THREE.CylinderGeometry(0.2, 0.24, 0.16, 14), M(0xffffff), 0, 1.89, 0);
-    const mr = M(0xff3355);
-    add(new THREE.BoxGeometry(0.11, 0.035, 0.02), mr, 0, 1.89, 0.225); add(new THREE.BoxGeometry(0.035, 0.11, 0.02), mr, 0, 1.89, 0.225);
-  }
-  const limb = (s, arm) => {
-    const p = new THREE.Group(); b.add(p);
-    if (arm) {
-      p.position.set(s * (0.3 * w + 0.1), 1.28, 0); p.rotation.z = s * 0.12;
-      add(new THREE.CapsuleGeometry(0.085, 0.36, 4, 8), mShirt, 0, -0.26, 0, p); add(new THREE.SphereGeometry(0.1, 8, 6), mSkin, 0, -0.54, 0, p);
-    } else {
-      p.position.set(s * 0.15, 0.62, 0);
-      add(new THREE.CapsuleGeometry(0.11, 0.34, 4, 8), mPants, 0, -0.28, 0, p); add(new THREE.BoxGeometry(0.2, 0.1, 0.3), mShoe, 0, -0.57, 0.05, p);
-    }
-    return p;
-  };
-  const armL = limb(1, true), armR = limb(-1, true), legL = limb(1, false), legR = limb(-1, false);
-  // 眩晕星星
-  const stars = new THREE.Group(); stars.position.y = 2.05; stars.visible = false; g.add(stars);
-  for (let i = 0; i < 3; i++) {
-    const s = new THREE.Mesh(STAR_GEO, STAR_MAT); const a = i * Math.PI * 2 / 3;
-    s.position.set(Math.cos(a) * 0.38, 0, Math.sin(a) * 0.38); stars.add(s);
-  }
-  g.scale.setScalar(o.scale || 1);
-  const bubble = document.createElement('div'); bubble.className = 'bubble' + (o.me ? ' me' : ''); ui.appendChild(bubble);
-  scene.add(g);
-  const p = {
-    g, rig, b, armL, armR, legL, legR, stars, mats, bubble, bubbleT: 0, h: 2.2 * (o.scale || 1),
-    state: 'idle', t: 0, active: false, ko: false, chatter: false, lines: [], lineI: 0, hits: 0, needHits: 0,
-    knock: new V3(), lean: 0, flash: 0, pushCd: 2, pushT: 0, sprayT: 0, walk: 0, face: 0, chase: false, minX: -99,
-  };
-  people.push(p); return p;
-}
-const STAR_GEO = new THREE.OctahedronGeometry(0.1), STAR_MAT = new THREE.MeshBasicMaterial({ color: 0xffd23a });
-function say(p, text, dur = 2.5) { p.bubble.textContent = text; p.bubbleT = dur; }
-const dist = (a, b) => Math.hypot(a.g.position.x - b.g.position.x, a.g.position.z - b.g.position.z);
-
-// 主角：粉色护士服 + 白护士帽
-const P = makePerson({ shirt: 0xff9ec4, pants: 0xffffff, shoe: 0xffffff, hat: true, blush: true, me: true, hair: 0x4a2c1a });
-P.g.position.set(-10.3, 0, 2.6); P.face = Math.PI / 2;
-Object.assign(P, { state: 'free', punchT: 0, punchHit: true, combo: -1, queued: false, moveAmt: 0, throwT: 0, throwE: null });
-
-// 三位「贵宾」
-const e1 = makePerson({ shirt: 0xf2a03d, pants: 0x4a5568, angry: true, bald: true, scale: 1.08 });
-e1.g.position.set(-5.6, 0, -0.9); e1.needHits = 3;
-e1.lines = ['喂，前台！我们明天退房，几点前退？', '再给我拿两双拖鞋、一套新床单。', '什么态度？五星级酒店都比你们服务好！我要投诉你，扣你五百！'];
-const e2 = makePerson({ shirt: 0x8a63d2, pants: 0x2d3748, angry: true, scale: 1.05 });
-e2.g.position.set(5, 0, -1.25); e2.face = 0;
-e2.lines = ['家人们看看！这护士凶得很！', '抽根烟怎么了？医院管得着吗？'];
-const phone = box(0.15, 0.27, 0.03, 0x1a1a1a, 0, -0.66, 0.06, e2.armL, false);
-box(0.12, 0.22, 0.01, new THREE.MeshBasicMaterial({ color: 0x7fe0ff }), 0, 0, -0.02, phone, false);
-const cig = cyl(0.015, 0.015, 0.16, 0xffffff, 0.07, 1.45, 0.36, e2.b); cig.rotation.x = Math.PI / 2;
-const e3 = makePerson({ shirt: 0x3f9d5a, pants: 0x5a4632, angry: true, wide: 1.25, scale: 1.2, hair: 0x111111 });
-e3.g.position.set(17, 0, 1.5); e3.face = -Math.PI / 2; e3.chase = true; e3.minX = 10.8; e3.bed = true;
-e3.lines = ['我按了二十次铃了！我要靠窗那张床！', '风水不好我不住！你去跟那个大爷说让他换！'];
-const enemies = [e1, e2, e3];
-// 师姐（结尾才出现）
-const senior = makePerson({ shirt: 0x9ed4ff, pants: 0xffffff, shoe: 0xffffff, hat: true, blush: true });
-senior.g.position.set(-6, 0, -3.8); senior.g.visible = false;
-const crowd = [];
-
-// 灭火器
-const ext = new THREE.Group();
-cyl(0.13, 0.13, 0.5, 0xe02626, 0, 0.25, 0, ext); cyl(0.06, 0.08, 0.12, 0x222222, 0, 0.56, 0, ext);
-box(0.05, 0.05, 0.26, 0x222222, 0, 0.58, 0.14, ext, false); box(0.2, 0.12, 0.01, 0xffffff, 0, 0.3, 0.131, ext, false);
-const EXT_POS = new V3(2.5, 0, 1.72);
-ext.position.copy(EXT_POS); scene.add(ext);
-let extAvailable = false, holding = false, spraying = false, useHeld = false;
-
-// 目标指示箭头
-const marker = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.45, 4), new THREE.MeshBasicMaterial({ color: 0xffc928 }));
-marker.rotation.x = Math.PI; marker.visible = false; scene.add(marker);
-let markTarget = null, markH = 2.6;
-const setMark = (obj, h = 2.6) => { markTarget = obj; markH = h; };
-
-/* ============ 粒子 / 飘字 / 震屏 ============ */
-const PGEO = new THREE.SphereGeometry(0.5, 6, 5);
-const PMAT = {
-  fog: new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false }),
-  dust: new THREE.MeshBasicMaterial({ color: 0xd9c8a5, transparent: true, opacity: 0.85, depthWrite: false }),
-  spark: new THREE.MeshBasicMaterial({ color: 0xffe14a }),
+/* ============ 场景搭建：合批几何体 ============ */
+const std = (color, rough = 0.7, metal = 0, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
+const M = {
+  plaster: std(0xf4f2ec, 0.9, 0, { envMapIntensity: 0.25 }),
+  floor: std(0xd9d5cc, 0.55, 0, { map: loadTex('floor_diff.jpg', true), normalMap: loadTex('floor_nor.jpg'), roughnessMap: loadTex('floor_rough.jpg'), envMapIntensity: 1.5 }),
+  wood: std(0xffffff, 0.55, 0, { map: loadTex('wood_diff.jpg', true) }),
+  white: std(0xf4f4f2, 0.35), cream: std(0xe9e2d2, 0.6), rail: std(0xeeeeea, 0.5),
+  teal: std(0x2f9c98, 0.45), skirt: std(0x6f7a80, 0.6),
+  metal: std(0xc9ced3, 0.3, 0.85), dark: std(0x23262b, 0.5), black: std(0x101114, 0.35),
+  seat: std(0x1f5fae, 0.35), sheet: std(0xf7f8fa, 0.9), blanket: std(0xbfd9ea, 0.95), curtain: std(0x66c2c4, 0.9),
+  doorLeaf: std(0xe6dcc6, 0.5), glass: std(0x2c3b46, 0.08, 0.2), red: std(0xc8201e, 0.4), green: std(0x3d8a4a, 0.8),
+  pot: std(0xb9b2a6, 0.7), paper: std(0xfafafa, 0.9), blueBox: std(0x3a86c8, 0.6), folder: std(0x2a4f8f, 0.6),
+  panel: new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
+  ceiling: new THREE.MeshBasicMaterial({ color: 0xd9dcdc }),
+  glow: new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false }),
 };
-const parts = [];
-for (let i = 0; i < 110; i++) { const m = new THREE.Mesh(PGEO, PMAT.fog); m.visible = false; scene.add(m); parts.push({ m, v: new V3(), life: 0, max: 1, s0: 0, s1: 0, g: 0 }); }
+M.ceiling.map = canvasTex(128, 128, (x, w, h) => {
+  x.fillStyle = '#f2f3f1'; x.fillRect(0, 0, w, h);
+  for (let i = 0; i < 260; i++) { x.fillStyle = `rgba(120,125,125,${Math.random() * 0.22})`; x.fillRect(Math.random() * w, Math.random() * h, 2, 1); }
+  x.strokeStyle = '#b9bdbd'; x.lineWidth = 3; x.strokeRect(0, 0, w, h);
+});
+M.ceiling.map.wrapS = M.ceiling.map.wrapT = THREE.RepeatWrapping;
+M.glow.map = canvasTex(64, 64, (x, w, h) => {
+  const g = x.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g; x.fillRect(0, 0, w, h);
+});
+
+const batches = new Map(), COL = [], camBlock = [];
+let FR = null;                                   // 当前局部坐标系（家具组）
+function addGeo(mat, geo) {
+  if (FR) geo.applyMatrix4(FR);
+  if (!batches.has(mat)) batches.set(mat, []);
+  batches.get(mat).push(geo);
+}
+function uvBox(geo, w, h, d, s) {
+  const uv = geo.attributes.uv, dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
+  for (let f = 0; f < 6; f++) for (let i = 0; i < 4; i++) { const k = f * 4 + i; uv.setXY(k, uv.getX(k) * dims[f][0] / s, uv.getY(k) * dims[f][1] / s); }
+}
+function bx(mat, w, h, d, x, y, z, ry = 0) {
+  const g = new THREE.BoxGeometry(w, h, d);
+  if (mat === M.plaster) uvBox(g, w, h, d, 2.4); else if (mat === M.wood) uvBox(g, w, h, d, 1.2);
+  if (ry) g.rotateY(ry);
+  g.translate(x, y, z); addGeo(mat, g);
+}
+function cy(mat, r1, r2, h, x, y, z, rx = 0, rz = 0, seg = 12) {
+  const g = new THREE.CylinderGeometry(r1, r2, h, seg);
+  if (rx) g.rotateX(rx); if (rz) g.rotateZ(rz);
+  g.translate(x, y, z); addGeo(mat, g);
+}
+function inFrame(x, z, ry, fn) { FR = new THREE.Matrix4().makeRotationY(ry).setPosition(x, 0, z); fn(); FR = null; }
+function solid(x1, z1, x2, z2) {
+  if (FR) {
+    const pts = [[x1, z1], [x2, z1], [x1, z2], [x2, z2]].map(p => new V3(p[0], 0, p[1]).applyMatrix4(FR));
+    x1 = Math.min(...pts.map(p => p.x)); x2 = Math.max(...pts.map(p => p.x));
+    z1 = Math.min(...pts.map(p => p.z)); z2 = Math.max(...pts.map(p => p.z));
+  }
+  COL.push([x1, z1, x2, z2]);
+}
+function plane(tex, w, h, x, y, z, ry, lit = false) {
+  const m = lit ? new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }) : new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 });
+  const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m);
+  p.position.set(x, y, z); p.rotation.y = ry; scene.add(p); return p;
+}
+
+// 碰撞：把圆推出所有 AABB（分步，防止高速穿墙）；返回是否被挡
+function moveBody(p, dx, dz, r) {
+  const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.08));
+  let blocked = false;
+  for (let s = 0; s < n; s++) {
+    p.x += dx / n; p.z += dz / n;
+    for (const o of COL) {
+      if (p.x > o[0] - r && p.x < o[2] + r && p.z > o[1] - r && p.z < o[3] + r) {
+        const a = p.x - (o[0] - r), b = (o[2] + r) - p.x, c = p.z - (o[1] - r), d = (o[3] + r) - p.z, m = Math.min(a, b, c, d);
+        if (m === a) p.x = o[0] - r; else if (m === b) p.x = o[2] + r; else if (m === c) p.z = o[1] - r; else p.z = o[3] + r;
+        blocked = true;
+      }
+    }
+  }
+  return blocked;
+}
+const freeAt = (x, z, r) => !COL.some(o => x > o[0] - r && x < o[2] + r && z > o[1] - r && z < o[3] + r);
+
+const WH = 2.8, WT = 0.24;                       // 净高 2.8 m，墙厚 0.24 m
+const lamps = [], blinkers = [];
+const ROOMS = [[-14, -3.5, -2, 5.5], [-2, -2, 26, 2], [12.5, 2.24, 19.5, 9.5]];   // 小地图用
+const BED = { x: 18.4, z: [3.7, 5.95, 8.2] };
+const CHAIR_HIT = new V3(-7.75, 0.5, -3.02);     // 寸劲把主家属打到这排候诊椅上
+const EXT_POS = new V3(5.5, 0, 1.78);
+
+function buildWorld() {
+  /* —— 墙：带青绿扶手带 + 踢脚线 —— */
+  function wallSeg(ax, c, a, b, sides) {
+    const L = b - a, mid = (a + b) / 2;
+    if (L <= 0.01) return;
+    if (ax === 'x') { bx(M.plaster, L, WH, WT, mid, WH / 2, c); solid(a, c - WT / 2, b, c + WT / 2); }
+    else { bx(M.plaster, WT, WH, L, c, WH / 2, mid); solid(c - WT / 2, a, c + WT / 2, b); }
+    for (const s of sides) {
+      const o = s * (WT / 2);
+      const strip = (mat, hh, y, dep) => ax === 'x' ? bx(mat, L, hh, dep, mid, y, c + o + s * dep / 2) : bx(mat, dep, hh, L, c + o + s * dep / 2, y, mid);
+      strip(M.rail, 0.24, 0.92, 0.03); strip(M.teal, 0.12, 0.92, 0.045); strip(M.skirt, 0.13, 0.065, 0.02);
+    }
+  }
+  function wallRun(ax, c, a, b, sides, gaps = []) {
+    let cur = a;
+    for (const [g1, g2] of gaps) {
+      wallSeg(ax, c, cur, g1, sides);
+      if (ax === 'x') bx(M.plaster, g2 - g1, WH - 2.1, WT, (g1 + g2) / 2, 2.1 + (WH - 2.1) / 2, c);
+      cur = g2;
+    }
+    wallSeg(ax, c, cur, b, sides);
+  }
+  const h = WT / 2;
+  wallRun('z', -14 - h, -3.5 - WT, 5.5 + WT, [1]);                 // 大厅西
+  wallRun('x', -3.5 - h, -14 - WT, -2 + WT, [1]);                  // 大厅南（候诊椅靠这面）
+  wallRun('x', 5.5 + h, -14 - WT, -2 + WT, [-1]);                  // 大厅北（护士站背墙）
+  wallRun('z', -2 + h, -3.5 - WT, -2, [-1]);                       // 大厅东（走廊口两侧）
+  wallRun('z', -2 + h, 2, 5.5 + WT, [-1]);
+  wallRun('x', -2 - h, -2, 26 + WT, [1]);                          // 走廊南
+  wallRun('x', 2 + h, -2, 26 + WT, [-1], [[14.3, 15.7]]);          // 走廊北（病房门洞）
+  wallRun('z', 26 + h, -2 - WT, 2 + WT, [-1]);                     // 走廊尽头
+  wallRun('z', 12.5 - h, 2.24, 9.5 + WT, [1]);                     // 病房
+  wallRun('z', 19.5 + h, 2.24, 9.5 + WT, [-1]);
+  wallRun('x', 9.5 + h, 12.5 - WT, 19.5 + WT, [-1]);
+  for (const sx of [12.5, 15.7]) bx(M.skirt, sx === 12.5 ? 1.8 : 3.8, 0.13, 0.02, sx === 12.5 ? 13.4 : 17.6, 0.065, 2.24 + 0.01);
+
+  /* —— 地面 / 吊顶 / 灯 —— */
+  {
+    const g = new THREE.PlaneGeometry(41, 14); g.rotateX(-Math.PI / 2); g.translate(6, 0, 3);
+    const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 41 / 2.4, uv.getY(i) * 14 / 2.4);
+    addGeo(M.floor, g);
+    const c = new THREE.PlaneGeometry(41, 14); c.rotateX(Math.PI / 2); c.translate(6, WH, 3);
+    const cu = c.attributes.uv; for (let i = 0; i < cu.count; i++) cu.setXY(i, cu.getX(i) * 41 / 0.6, cu.getY(i) * 14 / 0.6);
+    addGeo(M.ceiling, c);
+  }
+  function light(x, z, alongX = false) {
+    const w = alongX ? 1.2 : 0.3, d = alongX ? 0.3 : 1.2;
+    bx(M.panel, w, 0.02, d, x, WH - 0.012, z); bx(M.metal, w + 0.06, 0.012, d + 0.06, x, WH - 0.005, z);
+    const g = new THREE.PlaneGeometry(w + 2.2, d + 2.2); g.rotateX(-Math.PI / 2); g.translate(x, 0.006, z); addGeo(M.glow, g);
+  }
+  for (let x = 0; x <= 24; x += 3) light(x, 0);
+  for (const x of [-12, -9, -6, -3.6]) for (const z of [-1.9, 1.3]) light(x, z, true);
+  for (const x of [-11, -5]) light(x, 4.4, true);
+  for (const x of [14.2, 16.8]) for (const z of [4.2, 7.6]) light(x, z);
+
+  /* —— 门：木门套 + 门扇 + 窄条玻璃 + 科室牌 + 红色报警灯 —— */
+  function door(x, zFace, s, label, open = false) {
+    const zc = zFace - s * h;                                       // 墙中心
+    for (const dx of [-0.52, 0.52]) bx(M.wood, 0.1, 2.12, WT + 0.08, x + dx, 1.06, zc);
+    bx(M.wood, 1.14, 0.1, WT + 0.08, x, 2.15, zc);
+    if (!open) {
+      bx(M.doorLeaf, 0.94, 2.08, 0.05, x, 1.04, zFace + s * 0.005);
+      bx(M.glass, 0.13, 0.75, 0.06, x + 0.26, 1.5, zFace + s * 0.008);
+      bx(M.metal, 0.035, 0.14, 0.07, x - 0.38, 1.02, zFace + s * 0.03);
+      bx(M.metal, 0.3, 0.2, 0.012, x, 0.12, zFace + s * 0.032);
+    }
+    plane(textTex(label, { w: 256, h: 112, bg: '#e9eef2', fg: '#1d4f8a', size: 46, border: '#1d4f8a' }), 0.42, 0.185, x + 0.86, 1.72, zFace + s * 0.012, s > 0 ? 0 : Math.PI);
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), new THREE.MeshStandardMaterial({ color: 0x7a1512, roughness: 0.25, emissive: 0xff1500, emissiveIntensity: 0 }));
+    lamp.position.set(x, 2.42, zFace + s * 0.05); scene.add(lamp); lamps.push(lamp);
+    bx(M.rail, 0.14, 0.05, 0.06, x, 2.34, zFace + s * 0.03);
+  }
+  door(1.5, -2, 1, '医生办公室'); door(11, -2, 1, '治疗室'); door(18.5, -2, 1, '处置室'); door(23.6, -2, 1, '库房');
+  door(3.2, 2, -1, '开水间'); door(15, 2, -1, '病房 1–3', true); door(22.5, 2, -1, '病房 4–6');
+  // 病房门洞稍宽：把门套对到门洞（1.4 m 宽门洞，门扇向内打开）
+  bx(M.doorLeaf, 0.05, 2.08, 1.2, 14.36, 1.04, 2.9); bx(M.glass, 0.06, 0.75, 0.13, 14.36, 1.5, 3.2); solid(14.3, 2.3, 14.42, 3.5);
+  bx(M.plaster, 0.18, 2.1, WT, 14.39, 1.05, 2.12); bx(M.plaster, 0.18, 2.1, WT, 15.61, 1.05, 2.12);
+  solid(14.3, 2, 14.48, 2.24); solid(15.52, 2, 15.7, 2.24);
+  // 走廊尽头双开门 + 安全出口
+  for (const dz of [-0.47, 0.47]) { bx(M.doorLeaf, 0.05, 2.1, 0.92, 26 - 0.01, 1.05, dz); bx(M.glass, 0.06, 0.6, 0.3, 26 - 0.015, 1.5, dz); }
+  bx(M.wood, 0.1, 2.2, 0.1, 25.98, 1.1, -0.98); bx(M.wood, 0.1, 2.2, 0.1, 25.98, 1.1, 0.98); bx(M.wood, 0.1, 0.1, 2.06, 25.98, 2.2, 0);
+  const exitTex = canvasTex(256, 96, (x, w, hh) => {
+    x.fillStyle = '#0f7a3a'; x.fillRect(0, 0, w, hh); x.fillStyle = '#eafff0'; x.font = 'bold 44px ' + FONT; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText('安全出口', 150, 50); x.beginPath(); x.moveTo(14, 48); x.lineTo(44, 24); x.lineTo(44, 40); x.lineTo(62, 40); x.lineTo(62, 56); x.lineTo(44, 56); x.lineTo(44, 72); x.fill();
+  });
+  plane(exitTex, 0.6, 0.22, 25.86, 2.45, 0, -Math.PI / 2, true);
+  for (const [x, z, ry] of [[-0.6, -1.975, 0], [8.8, -1.975, 0], [20.5, 1.975, Math.PI], [-13.975, 1.5, Math.PI / 2], [13.2, -1.975, 0]]) {
+    bx(M.dark, ry === Math.PI / 2 ? 0.03 : 0.4, 0.17, ry === Math.PI / 2 ? 0.4 : 0.03, x, 0.36, z);
+    plane(exitTex, 0.37, 0.14, x + (ry === Math.PI / 2 ? 0.02 : 0), 0.36, z + (ry === 0 ? 0.02 : ry === Math.PI ? -0.02 : 0), ry, true);
+  }
+
+  /* —— 方柱 + 禁止吸烟 —— */
+  for (const s of [-1, 1]) { bx(M.plaster, 0.6, WH, 0.45, 7, WH / 2, s * 1.775); bx(M.skirt, 0.64, 0.13, 0.47, 7, 0.065, s * 1.775); solid(6.7, s > 0 ? 1.55 : -2, 7.3, s > 0 ? 2 : -1.55); }
+  const noSmoke = canvasTex(256, 340, (x, w, hh) => {
+    x.fillStyle = '#fff'; x.fillRect(0, 0, w, hh);
+    x.fillStyle = '#333'; x.fillRect(66, 108, 96, 18); x.fillStyle = '#999'; x.fillRect(162, 108, 26, 18);
+    x.strokeStyle = '#d3201f'; x.lineWidth = 18; x.beginPath(); x.arc(128, 118, 88, 0, 7); x.stroke();
+    x.beginPath(); x.moveTo(66, 56); x.lineTo(190, 180); x.stroke();
+    x.fillStyle = '#d3201f'; x.fillRect(14, 236, 228, 86); x.fillStyle = '#fff'; x.font = 'bold 52px ' + FONT; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('禁止吸烟', 128, 281);
+  });
+  plane(noSmoke, 0.42, 0.56, 7, 1.72, -1.545, 0); plane(noSmoke, 0.42, 0.56, 7.305, 1.72, -1.78, Math.PI / 2);
+
+  /* —— 吊顶导向牌（深灰底白字） —— */
+  function hang(x, z, a, b, wide = 1.7) {
+    bx(M.dark, 0.05, 0.36, wide, x, 2.42, z); cy(M.metal, 0.008, 0.008, 0.2, x, 2.7, z - wide / 2 + 0.15); cy(M.metal, 0.008, 0.008, 0.2, x, 2.7, z + wide / 2 - 0.15);
+    const o = { w: 640, h: 128, bg: '#2a2e33', fg: '#fff', size: 62 };
+    plane(textTex(a, o), wide - 0.06, 0.31, x - 0.027, 2.42, z, -Math.PI / 2); plane(textTex(b, o), wide - 0.06, 0.31, x + 0.027, 2.42, z, Math.PI / 2);
+  }
+  hang(1.2, 0, '病房 1–12 →', '护士站 ↑'); hang(12.6, 0, '病房 1–12 →', '护士站 ↑');
+  bx(M.dark, 2.0, 0.42, 0.05, -8, 2.42, 3.25);
+  plane(textTex('护 士 站', { w: 640, h: 128, bg: '#2a2e33', fg: '#fff', size: 74 }), 1.94, 0.37, -8, 2.42, 3.222, Math.PI);
+
+  /* —— 护士站：弧形白台面 + 木纹前挡板 —— */
+  const C = { x: -8, z: 6.4, R: 3.0 };
+  const arcPt = (deg, r = C.R) => { const t = deg * Math.PI / 180; return [C.x + r * Math.sin(t), C.z - r * Math.cos(t), -t]; };
+  for (let i = 0; i < 9; i++) {
+    const [x, z, ry] = arcPt(-48 + i * 12);
+    inFrame(x, z, ry, () => {
+      bx(M.dark, 0.66, 0.1, 0.5, 0, 0.05, 0.02); bx(M.white, 0.66, 0.95, 0.5, 0, 0.575, 0);
+      bx(M.wood, 0.665, 0.78, 0.03, 0, 0.56, -0.262); bx(M.white, 0.69, 0.05, 0.68, 0, 1.075, 0.02);
+      bx(M.white, 0.69, 0.04, 0.42, 0, 0.76, 0.44); bx(M.metal, 0.66, 0.02, 0.02, 0, 0.14, -0.27);
+      solid(-0.36, -0.3, 0.36, 0.34);
+    });
+  }
+  const onArc = (deg, r, fn) => { const [x, z, ry] = arcPt(deg, r); inFrame(x, z, ry, fn); };
+  onArc(22, 3.0, () => {                                            // 抽纸盒
+    bx(M.blueBox, 0.24, 0.09, 0.13, 0, 1.145, -0.05); bx(M.paper, 0.1, 0.05, 0.03, 0, 1.2, -0.05);
+  });
+  onArc(12, 3.02, () => cy(M.paper, 0.055, 0.055, 0.11, 0, 1.155, -0.02, 0, 0, 16));      // 卷纸
+  onArc(-4, 2.98, () => { bx(M.folder, 0.31, 0.02, 0.23, 0, 1.11, -0.03, 0.2); bx(M.paper, 0.21, 0.004, 0.29, 0.02, 1.124, -0.03, 0.2); bx(M.metal, 0.1, 0.012, 0.02, 0.02, 1.13, 0.1, 0.2); });
+  onArc(-30, 3.0, () => { for (let k = 0; k < 4; k++) bx(k % 2 ? M.folder : M.blueBox, 0.045, 0.3, 0.23, -0.1 + k * 0.055, 1.25, 0); bx(M.metal, 0.26, 0.02, 0.25, -0.02, 1.105, 0); });
+  onArc(38, 3.0, () => { bx(M.blueBox, 0.26, 0.12, 0.18, 0, 1.16, 0); bx(M.paper, 0.2, 0.06, 0.12, 0, 1.2, 0); });
+  const screenTex = canvasTex(256, 160, (x, w, hh) => {
+    x.fillStyle = '#0d2b45'; x.fillRect(0, 0, w, hh); x.fillStyle = '#1c5c8c'; x.fillRect(0, 0, w, 22);
+    for (let r = 0; r < 6; r++) for (let c = 0; c < 4; c++) { x.fillStyle = (r * 4 + c) % 5 === 2 ? '#e0574f' : '#3f8fbf'; x.fillRect(8 + c * 62, 30 + r * 21, 54, 15); }
+  });
+  for (const deg of [-14, 14]) onArc(deg, 2.55, () => {
+    bx(M.black, 0.5, 0.31, 0.03, 0, 1.03, 0); bx(M.black, 0.06, 0.12, 0.04, 0, 0.84, 0.02); bx(M.black, 0.2, 0.015, 0.14, 0, 0.785, 0.02);
+    bx(M.dark, 0.4, 0.015, 0.13, 0, 0.787, 0.22);
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.27), new THREE.MeshBasicMaterial({ map: screenTex, toneMapped: false }));
+    p.position.set(0, 1.03, 0.017).applyMatrix4(FR); p.rotation.y = -deg * Math.PI / 180; scene.add(p);
+  });
+  // 转椅、药品柜、呼叫铃面板
+  cy(M.dark, 0.25, 0.25, 0.04, -8, 0.05, 4.75); cy(M.metal, 0.025, 0.025, 0.4, -8, 0.25, 4.75); bx(M.dark, 0.46, 0.07, 0.44, -8, 0.48, 4.75); bx(M.dark, 0.42, 0.5, 0.06, -8, 0.8, 4.98);
+  solid(-8.25, 4.5, -7.75, 5.0);
+  bx(M.white, 1.1, 1.9, 0.4, -11.2, 0.95, 5.28); solid(-11.75, 5.05, -10.65, 5.5);
+  for (const dx of [-0.27, 0.27]) bx(M.glass, 0.48, 0.95, 0.02, -11.2 + dx, 1.35, 5.07);
+  for (let r = 0; r < 3; r++) for (let k = 0; k < 6; k++) bx([M.paper, M.blueBox, M.cream, M.red][(r + k) % 4], 0.1, 0.16, 0.08, -11.6 + k * 0.16, 1.0 + r * 0.3, 5.1);
+  bx(M.white, 0.9, 0.9, 0.4, -5, 0.45, 5.28); solid(-5.45, 5.05, -4.55, 5.5); bx(M.metal, 0.3, 0.3, 0.3, -5, 1.05, 5.28);
+  bx(M.dark, 1.3, 0.72, 0.06, -8, 1.75, 5.46);
+  plane(textTex('呼叫系统', { w: 256, h: 64, bg: '#23262b', fg: '#9fd0ff', size: 34 }), 0.6, 0.15, -8, 2.0, 5.425, Math.PI);
+  for (let i = 0; i < 12; i++) {
+    const on = i === 2 || i === 5 || i === 9;
+    const l = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.03), new THREE.MeshBasicMaterial({ color: on ? 0xff2a2a : 0x2f5a3a, toneMapped: false }));
+    l.position.set(-8.5 + (i % 6) * 0.2, 1.78 - (i >= 6 ? 0.2 : 0), 5.42); scene.add(l); if (on) blinkers.push(l);
+  }
+  // 宣传栏、绿植
+  plane(canvasTex(512, 320, (x, w, hh) => {
+    x.fillStyle = '#f4f6f8'; x.fillRect(0, 0, w, hh); x.fillStyle = '#1d6fb0'; x.fillRect(0, 0, w, 58);
+    x.fillStyle = '#fff'; x.font = 'bold 34px ' + FONT; x.textAlign = 'center'; x.fillText('健康宣教 · 住院须知', w / 2, 41);
+    x.fillStyle = '#56616b'; x.font = '22px ' + FONT; x.textAlign = 'left';
+    ['一、病区禁止吸烟、禁止大声喧哗', '二、探视时间 15:00–20:00', '三、床位由护士站统一安排', '四、呼叫铃请勿连续按压', '五、这里是医院，不是酒店'].forEach((s, i) => x.fillText(s, 34, 104 + i * 44));
+  }), 1.6, 1.0, -13.985, 1.65, 1.5, Math.PI / 2);
+  bx(M.metal, 0.03, 1.06, 1.66, -13.99, 1.65, 1.5);
+  function plant(x, z) {
+    cy(M.pot, 0.2, 0.15, 0.4, x, 0.2, z); solid(x - 0.2, z - 0.2, x + 0.2, z + 0.2);
+    for (let i = 0; i < 9; i++) { const g = new THREE.SphereGeometry(0.2, 6, 5); g.scale(0.5, 1.5, 0.22); g.rotateZ(rand(-0.6, 0.6)); g.rotateY(i * 0.7); g.translate(x + Math.sin(i * 0.7) * 0.1, 0.75 + (i % 3) * 0.12, z + Math.cos(i * 0.7) * 0.1); addGeo(M.green, g); }
+  }
+  plant(-13.5, -3.0); plant(-2.6, 4.9);
+
+  /* —— 候诊区：蓝色联排椅 —— */
+  function chairs(x, z, ry, n) {
+    inFrame(x, z, ry, () => {
+      const L = n * 0.56;
+      for (let i = 0; i < n; i++) {
+        const cx = -L / 2 + 0.28 + i * 0.56;
+        bx(M.seat, 0.5, 0.05, 0.46, cx, 0.44, 0.02); bx(M.seat, 0.5, 0.4, 0.045, cx, 0.74, -0.22);
+        bx(M.metal, 0.04, 0.3, 0.03, cx, 0.52, -0.235);
+      }
+      bx(M.metal, L, 0.05, 0.07, 0, 0.39, 0);
+      for (const sx of [-L / 2 + 0.05, L / 2 - 0.05]) { bx(M.metal, 0.05, 0.38, 0.05, sx, 0.19, 0); bx(M.metal, 0.06, 0.03, 0.5, sx, 0.02, 0); bx(M.metal, 0.04, 0.03, 0.4, sx, 0.64, 0.02); bx(M.metal, 0.04, 0.2, 0.04, sx, 0.54, 0.2); }
+      solid(-L / 2, -0.28, L / 2, 0.27);
+    });
+  }
+  chairs(-11.6, -3.14, 0, 4); chairs(-8.0, -3.14, 0, 5); chairs(-4.6, -3.14, 0, 3);
+  chairs(9.6, 1.66, Math.PI, 4); chairs(21.3, -1.66, 0, 3);
+
+  /* —— 走廊：灭火器箱、治疗车、轮椅 —— */
+  bx(M.red, 0.5, 0.75, 0.16, EXT_POS.x + 0.55, 0.5, 1.92);
+  plane(textTex('灭火器', { w: 256, h: 96, bg: '#c8201e', fg: '#fff', size: 56 }), 0.4, 0.15, EXT_POS.x + 0.55, 0.62, 1.835, Math.PI);
+  plane(textTex('消火栓 119', { w: 256, h: 96, bg: '#fff', fg: '#c8201e', size: 44 }), 0.42, 0.16, EXT_POS.x + 0.55, 1.2, 1.985, Math.PI);
+  inFrame(12.9, -1.55, 0, () => {
+    for (const y of [0.3, 0.82]) bx(M.metal, 0.75, 0.03, 0.45, 0, y, 0);
+    for (const sx of [-0.35, 0.35]) for (const sz of [-0.2, 0.2]) cy(M.metal, 0.015, 0.015, 0.85, sx, 0.43, sz);
+    bx(M.white, 0.3, 0.12, 0.2, -0.15, 0.9, 0); cy(M.blueBox, 0.05, 0.05, 0.16, 0.2, 0.92, 0.05); cy(M.paper, 0.04, 0.04, 0.12, 0.3, 0.9, -0.08);
+    solid(-0.4, -0.25, 0.4, 0.25);
+  });
+  function wheelchair(x, z, ry) {
+    inFrame(x, z, ry, () => {
+      bx(M.dark, 0.46, 0.05, 0.44, 0, 0.5, 0); bx(M.dark, 0.46, 0.45, 0.04, 0, 0.78, -0.22);
+      for (const s of [-1, 1]) {
+        const t = new THREE.TorusGeometry(0.29, 0.022, 6, 20); t.rotateY(Math.PI / 2); t.translate(s * 0.27, 0.3, -0.1); addGeo(M.dark, t);
+        const t2 = new THREE.TorusGeometry(0.09, 0.02, 5, 12); t2.rotateY(Math.PI / 2); t2.translate(s * 0.22, 0.1, 0.32); addGeo(M.dark, t2);
+        bx(M.metal, 0.03, 0.03, 0.5, s * 0.24, 0.68, 0); bx(M.metal, 0.03, 0.5, 0.03, s * 0.24, 0.3, 0.22); bx(M.metal, 0.03, 0.9, 0.03, s * 0.24, 0.6, -0.24);
+        bx(M.dark, 0.1, 0.02, 0.16, s * 0.14, 0.14, 0.4);
+      }
+      solid(-0.32, -0.4, 0.32, 0.45);
+    });
+  }
+  wheelchair(24.6, 1.4, -2.2); wheelchair(13.15, 8.7, 2.4);
+
+  /* —— 病房：三张病床 —— */
+  function ivPole(x, z) {
+    cy(M.metal, 0.014, 0.014, 1.9, x, 0.95, z); for (let i = 0; i < 5; i++) bx(M.metal, 0.5, 0.025, 0.03, x, 0.03, z, i * Math.PI / 5 * 2);
+    bx(M.metal, 0.34, 0.012, 0.012, x, 1.88, z);
+    const bag = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.19, 0.035), new THREE.MeshStandardMaterial({ color: 0xdff3ff, transparent: true, opacity: 0.6, roughness: 0.1 }));
+    bag.position.set(x + 0.13, 1.76, z); scene.add(bag);
+  }
+  BED.z.forEach((z, i) => {
+    const x = BED.x;
+    bx(M.metal, 1.98, 0.07, 0.9, x, 0.41, z); bx(M.sheet, 1.94, 0.15, 0.9, x, 0.52, z);
+    bx(M.paper, 0.36, 0.1, 0.56, x + 0.74, 0.64, z);
+    if (i !== 1) bx(M.blanket, 1.25, 0.07, 0.93, x - 0.33, 0.625, z);
+    else bx(M.blanket, 0.4, 0.12, 0.9, x - 0.76, 0.65, z);                       // 中间空床：被子叠在床尾
+    bx(M.cream, 0.05, 0.62, 0.96, x + 1.0, 0.72, z); bx(M.cream, 0.05, 0.42, 0.96, x - 1.0, 0.6, z);
+    for (const sx of [-0.9, 0.9]) for (const sz of [-0.4, 0.4]) { cy(M.metal, 0.02, 0.02, 0.36, x + sx, 0.2, z + sz); cy(M.dark, 0.05, 0.05, 0.04, x + sx, 0.05, z + sz, Math.PI / 2); }
+    for (const sz of [-0.47, 0.47]) { bx(M.metal, 0.8, 0.02, 0.02, x + 0.35, 0.86, z + sz); bx(M.metal, 0.8, 0.02, 0.02, x + 0.35, 0.72, z + sz); for (const k of [0, 0.4, 0.8]) bx(M.metal, 0.02, 0.3, 0.02, x - 0.05 + k, 0.72, z + sz); }
+    for (const dz of [-0.2, 0.2]) { cy(M.metal, 0.012, 0.012, 0.16, x - 1.08, 0.36, z + dz, 0, Math.PI / 2); bx(M.dark, 0.02, 0.09, 0.03, x - 1.16, 0.33, z + dz); }   // 摇杆
+    solid(x - 1.05, z - 0.48, x + 1.05, z + 0.48);
+    bx(M.cream, 0.42, 0.72, 0.42, x + 0.8, 0.36, z + 0.78); bx(M.metal, 0.3, 0.02, 0.02, x + 0.58, 0.5, z + 0.78, Math.PI / 2); solid(x + 0.58, z + 0.56, x + 1.05, z + 1.0);
+    cy(M.blueBox, 0.035, 0.035, 0.14, x + 0.78, 0.79, z + 0.8); cy(M.paper, 0.04, 0.03, 0.09, x + 0.9, 0.765, z + 0.68);
+    bx(M.rail, 0.02, 0.1, 1.5, 19.49, 1.35, z); bx(M.dark, 0.03, 0.06, 0.1, 19.47, 1.35, z + 0.3); bx(M.red, 0.03, 0.04, 0.04, 19.465, 1.35, z - 0.2);     // 设备带
+    plane(textTex(`${i + 1} 床`, { w: 128, h: 64, bg: '#e9eef2', fg: '#1d4f8a', size: 38 }), 0.2, 0.1, 19.485, 1.62, z, -Math.PI / 2);
+  });
+  for (const z of [4.82, 7.07]) {                                               // 青色隔帘 + 轨道
+    bx(M.metal, 2.6, 0.03, 0.03, 18.2, 2.3, z); for (const x of [17.0, 19.3]) cy(M.metal, 0.008, 0.008, 0.5, x, 2.55, z);
+    for (let k = 0; k < 6; k++) bx(M.curtain, 0.09, 1.85, 0.07 + (k % 2) * 0.05, 19.38 - k * 0.085, 1.36, z);
+  }
+  bx(M.metal, 0.03, 0.03, 2.2, 16.9, 2.3, 8.3); for (let k = 0; k < 5; k++) bx(M.curtain, 0.07 + (k % 2) * 0.05, 1.85, 0.09, 16.9, 1.36, 9.4 - k * 0.085);
+  ivPole(17.15, 9.05); ivPole(17.2, 4.5);
+  // 窗（外面亮天光）
+  const sky = canvasTex(256, 128, (x, w, hh) => {
+    const g = x.createLinearGradient(0, 0, 0, hh); g.addColorStop(0, '#bfe0ff'); g.addColorStop(0.7, '#eaf5ff'); g.addColorStop(1, '#f6f1df');
+    x.fillStyle = g; x.fillRect(0, 0, w, hh); x.fillStyle = 'rgba(180,190,200,.55)';
+    for (let i = 0; i < 9; i++) x.fillRect(i * 30, 92 - (i * 37 % 40), 24, 60);
+  });
+  plane(sky, 3.6, 1.45, 16.4, 1.72, 9.492, Math.PI, true);
+  for (const y of [0.97, 2.47]) bx(M.white, 3.76, 0.07, 0.08, 16.4, y, 9.47);
+  for (const x of [14.56, 15.78, 17.02, 18.24]) bx(M.white, 0.06, 1.5, 0.08, x, 1.72, 9.47);
+  bx(M.white, 3.8, 0.04, 0.2, 16.4, 0.93, 9.41);
+  { const g = new THREE.PlaneGeometry(4.2, 3.2); g.rotateX(-Math.PI / 2); g.translate(16.4, 0.007, 8.1); addGeo(M.glow, g); }
+  bx(M.white, 0.22, 0.28, 0.95, 12.62, 2.38, 6.2); bx(M.rail, 0.02, 0.05, 0.85, 12.735, 2.28, 6.2);        // 空调挂机
+  bx(M.cream, 0.42, 0.44, 0.42, 13.0, 0.22, 4.2); bx(M.cream, 0.42, 0.45, 0.05, 12.8, 0.66, 4.2, Math.PI / 2); solid(12.78, 3.98, 13.22, 4.42);   // 陪护椅
+
+  /* —— 合批 —— */
+  for (const [mat, geos] of batches) {
+    const mesh = new THREE.Mesh(mergeGeometries(geos, false), mat);
+    mesh.receiveShadow = mat !== M.glow && mat !== M.ceiling && mat !== M.panel;
+    if (mat === M.glow) mesh.renderOrder = 2;
+    scene.add(mesh);
+    if (mat === M.plaster || mat === M.ceiling || mat === M.doorLeaf) camBlock.push(mesh);
+  }
+}
+
+/* ============ 角色：写实骨骼模型 + 程序化上衣/裤子配色 ============ */
+const gltfLoader = new GLTFLoader(manager);
+const loadGLB = f => new Promise((res, rej) => gltfLoader.load('./assets/' + f, res, undefined, rej));
+const BN = { hips: 'Hips', spine: 'Spine', spine1: 'Spine1', spine2: 'Spine2', neck: 'Neck', head: 'Head',
+  lArm: 'LeftArm', lFore: 'LeftForeArm', lHand: 'LeftHand', rArm: 'RightArm', rFore: 'RightForeArm', rHand: 'RightHand',
+  lUp: 'LeftUpLeg', lLeg: 'LeftLeg', lFoot: 'LeftFoot', lToe: 'LeftToeBase', rUp: 'RightUpLeg', rLeg: 'RightLeg', rFoot: 'RightFoot',
+  lEye: 'LeftEye', rEye: 'RightEye', top: 'HeadTop_End' };
+function findBones(root) { const b = {}; for (const k in BN) b[k] = root.getObjectByName('mixamorig' + BN[k]); return b; }
+const wpos = (o, v = new V3()) => o.getWorldPosition(v);
+
+function prepTemplate(gltf) {
+  const s = gltf.scene; s.updateMatrixWorld(true);
+  const b = findBones(s);
+  const flip = wpos(b.lToe).z < wpos(b.lFoot).z;            // 统一成面朝 +Z
+  const clips = {}; for (const a of gltf.animations) clips[a.name.toLowerCase()] = a;
+  return { scene: s, flip, hipH: wpos(b.hips).y, height: wpos(b.top).y, clips };
+}
+// 把 Xbot 的 idle/walk/run 重定向到 Michelle：按世界空间旋转增量逐帧烘焙
+function retarget(src, dst, names) {
+  const S = SkeletonUtils.clone(src.scene), D = SkeletonUtils.clone(dst.scene);
+  const sg = new THREE.Group(), dg = new THREE.Group(); sg.add(S); dg.add(D);
+  if (src.flip) sg.rotation.y = Math.PI; if (dst.flip) dg.rotation.y = Math.PI;
+  sg.updateMatrixWorld(true); dg.updateMatrixWorld(true);
+  const dB = []; D.traverse(o => { if (o.isBone) dB.push(o); });
+  const info = dB.map(d => { const s = S.getObjectByName(d.name);
+    return { d, s, Rd: d.getWorldQuaternion(new Q4()), RsInv: s ? s.getWorldQuaternion(new Q4()).invert() : null, rest: d.quaternion.clone(), pi: dB.indexOf(d.parent) }; });
+  const dH = D.getObjectByName('mixamorigHips'), sH = S.getObjectByName('mixamorigHips');
+  const rootQ = dH.parent.getWorldQuaternion(new Q4()), pInv = dH.parent.matrixWorld.clone().invert();
+  const sH0 = wpos(sH), dH0 = wpos(dH), ratio = dH0.y / sH0.y;
+  const mixer = new THREE.AnimationMixer(S), out = {}, tq = new Q4(), tv = new V3();
+  for (const name of names) {
+    const clip = src.clips[name], act = mixer.clipAction(clip); act.play();
+    const n = Math.max(2, Math.ceil(clip.duration * 30)), times = [], qs = info.map(() => []), ps = [];
+    for (let i = 0; i <= n; i++) {
+      const t = Math.min(i / n * clip.duration, clip.duration - 1e-4); times.push(i / n * clip.duration);
+      mixer.setTime(t); sg.updateMatrixWorld(true);
+      const Wq = [];
+      info.forEach((f, k) => {
+        const pW = f.pi >= 0 ? Wq[f.pi] : rootQ, w = new Q4();
+        if (f.s) w.copy(f.s.getWorldQuaternion(tq)).multiply(f.RsInv).multiply(f.Rd); else w.copy(pW).multiply(f.rest);
+        Wq[k] = w; tq.copy(pW).invert().multiply(w); qs[k].push(tq.x, tq.y, tq.z, tq.w);
+      });
+      wpos(sH, tv).sub(sH0).multiplyScalar(ratio).add(dH0).applyMatrix4(pInv); ps.push(tv.x, tv.y, tv.z);
+    }
+    act.stop(); mixer.uncacheAction(clip);
+    const tracks = info.map((f, k) => new THREE.QuaternionKeyframeTrack(f.d.name + '.quaternion', times, qs[k]));
+    tracks.push(new THREE.VectorKeyframeTrack(dH.name + '.position', times, ps));
+    out[name] = new THREE.AnimationClip(name, clip.duration, tracks);
+  }
+  return out;
+}
+
+const GL_HEAD = 'varying vec3 vBind;\nuniform vec3 uShirt,uPants,uSkin,uShoe,uHair;\nuniform float uStripe,uSleeve,uBald,uWhite;\n';
+// Soldier.glb：网格是厘米、Z 朝上；按绑定姿势的高度/左右分区上色，保留原贴图明暗当布料细节
+const GL_X = `{
+  vec3 p = vec3(vBind.x, vBind.z, vBind.y) * 0.01; float ax = abs(p.x);
+  vec3 t = diffuseColor.rgb; float sh = 0.5 + 1.1 * dot(t, vec3(0.3, 0.59, 0.11));
+  float band = step(0.5, fract((ax > 0.22 && p.y > 1.2 ? p.y : p.x) * 24.0));
+  vec3 shirt = mix(uShirt, mix(vec3(0.92), uShirt, band), uStripe), pants = mix(uPants, mix(vec3(0.92), uPants, band), uStripe);
+  vec3 c;
+  if (p.y < 0.1) c = uShoe * sh;
+  else if (p.y < 1.0 && ax < 0.36) c = pants * sh;
+  else if (ax > uSleeve) c = uSkin * (0.75 + 0.5 * dot(t, vec3(0.33)));
+  else if (p.y < 1.56 || ax > 0.14) c = shirt * sh;
+  else c = HEADCOL;
+  diffuseColor.rgb = mix(c, vec3(0.9), uWhite);
+}`;
+const GL_M = `{
+  vec3 p = vBind; float ax = abs(p.x); vec3 t = diffuseColor.rgb; float lum = dot(t, vec3(0.3, 0.59, 0.11));
+  bool cloth = (p.y > 0.13 && p.y < 1.345 && ax < 0.2) || (p.y > 1.15 && p.y < 1.42 && ax >= 0.08 && ax < uSleeve);
+  bool limb = ax >= uSleeve && p.y > 0.9;
+  bool face = p.y >= 1.345 && p.y < 1.6 && ax < 0.1 && p.z > -0.03;
+  float gog = smoothstep(0.2, 0.4, t.r - t.b);
+  vec3 c = t;
+  if (p.y < 0.13) c = mix(uShoe, t, 0.25);
+  else if (cloth) c = (p.y < 0.93 ? uPants : uShirt) * (0.72 + 0.5 * smoothstep(0.0, 0.6, lum));
+  else if (limb) c = uSkin * clamp(0.7 + lum * 4.0, 0.7, 1.08);
+  else if (face) c = mix(uSkin * clamp(0.25 + lum * 13.0, 0.25, 1.06), t * 0.6, gog);
+  diffuseColor.rgb = mix(c, vec3(0.9), uWhite);
+}`;
+function dressMat(kind, U, src) {
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: kind === 'm' ? 0.75 : 0.82, metalness: 0, envMapIntensity: 0.9 });
+  if (kind !== 'v') mat.map = src.map; if (kind === 'm') mat.normalMap = src.normalMap;
+  mat.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, U);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBind;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvBind = position;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + GL_HEAD).replace('#include <map_fragment>', '#include <map_fragment>\n' + (kind === 'm' ? GL_M : kind === 'v' ? GL_V : GL_X.replace('HEADCOL', HEAD_GL)));
+  };
+  mat.customProgramCacheKey = () => 'dress-' + kind;
+  return mat;
+}
+const HEAD_GL = 'uHair * (0.6 + 0.9 * sh)';
+// Soldier 的头是全盔 + 面罩：头盔当头发/兜帽上色，面罩片画成肤色上半脸 + 浅蓝医用口罩
+const GL_V = `{
+  vec3 p = vec3(vBind.x, vBind.z, vBind.y) * 0.01; float ax = abs(p.x);
+  vec3 c = uSkin;
+  if (p.y < 1.676) c = mix(vec3(0.56, 0.76, 0.88), vec3(0.74, 0.88, 0.95), step(0.5, fract(p.y * 90.0)));
+  float ex = (ax - 0.027) / 0.011, ey = (p.y - 1.698) / 0.0055; if (ex * ex + ey * ey < 1.0) c = vec3(0.03);
+  float by = p.y - (1.722 - (ax - 0.027) * 0.45); if (abs(by) < 0.003 && abs(ax - 0.028) < 0.015) c = uHair * 0.8;
+  diffuseColor.rgb = mix(c, vec3(0.9), uWhite);
+}`;
+const col = h => ({ value: new THREE.Color(h) });
+
+const chars = [];
+let TPL = {};
+function makeChar(kind, o = {}) {
+  const tpl = TPL[kind];
+  const g = new THREE.Group(), rig = new THREE.Group(), hold = new THREE.Group(), inner = new THREE.Group();
+  const model = SkeletonUtils.clone(tpl.scene);
+  inner.add(model); if (tpl.flip) inner.rotation.y = Math.PI;
+  const s = (o.height || tpl.height) / tpl.height, wide = o.wide || 1; inner.scale.set(s * wide, s, s * wide);
+  const PIV = tpl.hipH * s; rig.position.y = PIV; hold.position.y = -PIV;
+  g.add(rig); rig.add(hold); hold.add(inner); scene.add(g);
+  const U = { uShirt: col(o.shirt ?? 0x556070), uPants: col(o.pants ?? 0x2c3038), uSkin: col(o.skin ?? 0xd9a888), uShoe: col(o.shoe ?? 0x1c1c1e), uHair: col(o.hair ?? 0x17130f),
+    uStripe: { value: o.stripe ? 1 : 0 }, uSleeve: { value: o.sleeve ?? (kind === 'm' ? 0.27 : 0.76) }, uBald: { value: o.bald ? 0.2 : 0 }, uWhite: { value: 0 } };
+  const mats = [], meshes = [];
+  model.traverse(m => { if (m.isSkinnedMesh) { m.material = dressMat(/visor/i.test(m.name) ? 'v' : kind, U, m.material); m.frustumCulled = false; m.castShadow = !!o.shadow; m.receiveShadow = false; mats.push(m.material); meshes.push(m); } });
+  const b = findBones(model);
+  const mixer = new THREE.AnimationMixer(model), act = {};
+  for (const n of ['idle', 'walk', 'run']) { const a = mixer.clipAction(tpl.clips[n]); a.play(); a.setEffectiveWeight(n === 'idle' ? 1 : 0); act[n] = a; }
+  mixer.update(rand(0, 2)); g.updateMatrixWorld(true);
+  const sh = wpos(b.lArm).y, reach = wpos(b.lArm).distanceTo(wpos(b.lFore)) + wpos(b.lFore).distanceTo(wpos(b.lHand));
+  const c = { kind, g, rig, hold, inner, model, b, mixer, act, U, mats, meshes, PIV, s, sh, reach, headH: wpos(b.top).y,
+    face: 0, moveAmt: 0, lean: 0, bend: 0, knee: 0, twist: 0, flash: 0, t: 0, state: 'idle', knock: new V3(),
+    ikL: { p: new V3(0.1, 1.2, 0.3), w: 0, tw: 0 }, ikR: { p: new V3(-0.1, 1.2, 0.3), w: 0, tw: 0 },
+    name: o.name || '', sayT: 0, tag: null, visible: true, savedOk: false };
+  c.mb = [b.spine, b.spine1, b.spine2, b.neck, b.lArm, b.lFore, b.rArm, b.rFore, b.lUp, b.lLeg, b.rUp, b.rLeg];
+  c.saved = c.mb.map(() => new Q4());
+  if (kind === 'm' && o.hat !== false) addNurseCap(c, o);
+  if (o.name || o.tag) c.tag = makeTag(c.name);
+  chars.push(c); return c;
+}
+function part(c, bone, geo, mat, x, y, z, rx = 0, rz = 0) {            // 在世界坐标摆好再挂到骨骼上
+  const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, 0, rz); scene.add(m); m.updateMatrixWorld(true);
+  bone.attach(m); m.castShadow = false; return m;
+}
+const FACE_DARK = std(0x1a1512, 0.6), FACE_LIP = std(0x8a4a42, 0.7), CAP_MAT = std(0xfbfbfb, 0.7), BOW_MAT = std(0x1c2a55, 0.7), HAIR_MAT = std(0x15110e, 0.8);
+function addFace(c, o) {
+  const b = c.b, s = c.s, w = c.inner.scale.x, e = wpos(b.lEye), r = wpos(b.rEye), hz = e.z + 0.052 * w;
+  const eye = new THREE.SphereGeometry(0.014 * s, 8, 6); eye.scale(1.5, 0.8, 0.5);
+  c.faceParts = [part(c, b.head, eye, FACE_DARK, e.x, e.y, hz), part(c, b.head, eye, FACE_DARK, r.x, r.y, hz)];
+  const brow = new THREE.BoxGeometry(0.04 * s, 0.008 * s, 0.01), tilt = o.angry ? 0.35 : 0.05;
+  c.faceParts.push(part(c, b.head, brow, FACE_DARK, e.x, e.y + 0.026 * s, hz, 0, -tilt), part(c, b.head, brow, FACE_DARK, r.x, r.y + 0.026 * s, hz, 0, tilt));
+  c.faceParts.push(part(c, b.head, new THREE.BoxGeometry(0.045 * s, 0.009 * s, 0.01), FACE_LIP, 0, e.y - 0.078 * s, hz + 0.004 * w));
+}
+function addNurseCap(c, o) {
+  const b = c.b, top = wpos(b.top), y = top.y, z = top.z;
+  const cap = new THREE.CylinderGeometry(0.085, 0.1, 0.085, 16, 1, false); cap.scale(1, 1, 0.82);
+  part(c, b.head, cap, CAP_MAT, 0, y + 0.015, z + 0.03, -0.18);
+  part(c, b.head, new THREE.BoxGeometry(0.2, 0.05, 0.02), CAP_MAT, 0, y - 0.005, z + 0.115, -0.1);
+  part(c, b.head, new THREE.BoxGeometry(0.11, 0.045, 0.03), BOW_MAT, 0, y - 0.1, z - 0.12);
+  part(c, b.head, new THREE.BoxGeometry(0.03, 0.05, 0.035), BOW_MAT, 0, y - 0.1, z - 0.125);
+}
+function makeTag(name) {
+  const d = document.createElement('div'); d.className = 'tag';
+  d.innerHTML = '<div class="ex">!</div><div class="say"></div><div class="name"></div><div class="hp"><i></i></div>';
+  ui.appendChild(d);
+  const t = { el: d, ex: d.children[0], say: d.children[1], name: d.children[2], hp: d.children[3], fill: d.children[3].firstChild, shown: false };
+  t.name.textContent = name; return t;
+}
+const subEl = $('sub');
+function say(c, text, dur = 2.6) {
+  c.sayT = dur;
+  if (c === P) { subEl.innerHTML = '<b>小护士：</b>' + text; return; }
+  if (c.tag) c.tag.say.textContent = text;
+}
+const dist = (a, b) => Math.hypot(a.g.position.x - b.g.position.x, a.g.position.z - b.g.position.z);
+const faceTo = (a, b) => Math.atan2(b.g.position.x - a.g.position.x, b.g.position.z - a.g.position.z);
+
+/* —— 程序化骨骼：世界空间旋转 + 两段骨 IK —— */
+const _q1 = new Q4(), _q2 = new Q4(), _q3 = new Q4(), _qa = new Q4(), _qf = new Q4(), _qt = new Q4();
+const _A = new V3(), _B = new V3(), _C = new V3(), _D = new V3(), _E = new V3(), _HT = new V3(), _PP = new V3(), _v1 = new V3(), _v2 = new V3(), _ax = new V3(), _t = new V3(), _pole = new V3();
+function worldDelta(bone, q) { bone.parent.getWorldQuaternion(_q1); _q3.copy(_q1).invert().multiply(q).multiply(_q1); bone.quaternion.premultiply(_q3); }
+function rotWorld(bone, axis, ang) { if (Math.abs(ang) < 1e-4) return; worldDelta(bone, _q2.setFromAxisAngle(axis, ang)); }
+function ikArm(arm, fore, hand, t, pole, w) {
+  if (w < 0.01) return;
+  _qa.copy(arm.quaternion); _qf.copy(fore.quaternion);
+  arm.getWorldPosition(_A); fore.getWorldPosition(_B); hand.getWorldPosition(_C);
+  const l1 = _A.distanceTo(_B), l2 = _B.distanceTo(_C);
+  _D.subVectors(t, _A); const d = clamp(_D.length(), 0.06, (l1 + l2) * 0.995); _D.normalize();
+  const cosA = clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1), sinA = Math.sqrt(1 - cosA * cosA);
+  _PP.copy(pole).addScaledVector(_D, -pole.dot(_D)); if (_PP.lengthSq() < 1e-6) _PP.set(0, -1, 0); _PP.normalize();
+  _E.copy(_A).addScaledVector(_D, l1 * cosA).addScaledVector(_PP, l1 * sinA); _HT.copy(_A).addScaledVector(_D, d);
+  worldDelta(arm, _q2.setFromUnitVectors(_v1.subVectors(_B, _A).normalize(), _v2.subVectors(_E, _A).normalize()));
+  fore.getWorldPosition(_B); hand.getWorldPosition(_C);
+  worldDelta(fore, _q2.setFromUnitVectors(_v1.subVectors(_C, _B).normalize(), _v2.subVectors(_HT, _B).normalize()));
+  if (w < 0.99) { _qt.copy(arm.quaternion); arm.quaternion.copy(_qa).slerp(_qt, w); _qt.copy(fore.quaternion); fore.quaternion.copy(_qf).slerp(_qt, w); }
+}
+// 角色局部坐标（x 左、y 上、z 前）→ 世界
+function cw(c, x, y, z, out) { const f = c.face, p = c.g.position; return out.set(p.x + x * Math.cos(f) + z * Math.sin(f), p.y + y, p.z - x * Math.sin(f) + z * Math.cos(f)); }
+function wl(c, v, out) { const f = c.face, p = c.g.position, dx = v.x - p.x, dz = v.z - p.z; return out.set(dx * Math.cos(f) - dz * Math.sin(f), v.y - p.y, dx * Math.sin(f) + dz * Math.cos(f)); }
+function animate(c, dt) {
+  const sp = c.moveAmt, wI = clamp(1 - sp, 0, 1), wR = clamp(sp - 1, 0, 1);
+  c.act.idle.setEffectiveWeight(wI); c.act.walk.setEffectiveWeight(1 - wI - wR); c.act.run.setEffectiveWeight(wR);
+  // mixer 只在数值变化时才写回骨骼，所以先还原上一帧的「纯动画」姿势，再叠加程序化动作
+  const mb = c.mb, sv = c.saved;
+  if (c.savedOk) for (let i = 0; i < mb.length; i++) mb[i].quaternion.copy(sv[i]);
+  c.mixer.update(dt);
+  for (let i = 0; i < mb.length; i++) sv[i].copy(mb[i].quaternion);
+  c.savedOk = true;
+  c.g.rotation.y = c.face;
+  _ax.set(Math.cos(c.face), 0, -Math.sin(c.face));
+  const pitch = c.bend - c.lean;                                   // 正 = 前倾，负 = 后仰
+  if (Math.abs(pitch) > 0.002) { rotWorld(c.b.spine, _ax, pitch * 0.5); rotWorld(c.b.spine2, _ax, pitch * 0.35); rotWorld(c.b.neck, _ax, -c.lean * 0.5); }
+  if (c.twist) { _v1.set(0, 1, 0); rotWorld(c.b.spine1, _v1, c.twist); }
+  if (c.knee > 0.002) { for (const k of ['l', 'r']) { rotWorld(c.b[k + 'Up'], _ax, -c.knee * 0.95); rotWorld(c.b[k + 'Leg'], _ax, c.knee * 1.7); } }
+  for (const [ik, side, arm, fore, hand] of [[c.ikL, 1, c.b.lArm, c.b.lFore, c.b.lHand], [c.ikR, -1, c.b.rArm, c.b.rFore, c.b.rHand]]) {
+    ik.w += (ik.tw - ik.w) * (1 - Math.exp(-16 * dt));
+    if (ik.w < 0.01) continue;
+    cw(c, ik.p.x, ik.p.y, ik.p.z, _t); cw(c, side * 0.35, -1, -0.25, _pole).sub(c.g.position);
+    ikArm(arm, fore, hand, _t, _pole, ik.w);
+  }
+}
+function setIK(ik, x, y, z, w = 1, k = 1) { ik.tw = w; if (k >= 1) ik.p.set(x, y, z); else { ik.p.x += (x - ik.p.x) * k; ik.p.y += (y - ik.p.y) * k; ik.p.z += (z - ik.p.z) * k; } }
+function sitPose(c, seatY) {
+  animate(c, 0); _ax.set(Math.cos(c.face), 0, -Math.sin(c.face));
+  for (const k of ['l', 'r']) { rotWorld(c.b[k + 'Up'], _ax, -1.5); rotWorld(c.b[k + 'Leg'], _ax, 1.5); }
+  c.g.position.y = seatY - c.PIV + 0.1; c.static = true;
+}
+
+/* ============ 粒子（软边精灵）/ 飘字 / 震屏 ============ */
+const softTex = M.glow.map, parts = [];
+for (let i = 0; i < 90; i++) {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, transparent: true, depthWrite: false, opacity: 0 }));
+  s.visible = false; scene.add(s); parts.push({ s, v: new V3(), life: 0, max: 1, s0: 0, s1: 0, a: 1, g: 0 });
+}
 let partI = 0;
-function spawn(kind, x, y, z, vx, vy, vz, life, s0, s1, grav = 0) {
+function puff(color, x, y, z, vx, vy, vz, life, s0, s1, a = 0.7, grav = 0) {
   const p = parts[partI = (partI + 1) % parts.length];
-  p.m.material = PMAT[kind]; p.m.position.set(x, y, z); p.v.set(vx, vy, vz);
-  p.life = p.max = life; p.s0 = s0; p.s1 = s1; p.g = grav; p.m.visible = true; p.m.scale.setScalar(s0);
+  p.s.material.color.setHex(color); p.s.position.set(x, y, z); p.v.set(vx, vy, vz);
+  p.life = p.max = life; p.s0 = s0; p.s1 = s1; p.a = a; p.g = grav; p.s.visible = true; p.s.scale.setScalar(s0);
 }
-function dustBurst(x, z, n, y = 0.15) {
-  for (let i = 0; i < n; i++) { const a = rand(0, 6.28), s = rand(2, 5); spawn('dust', x, y, z, Math.cos(a) * s, rand(0.5, 2), Math.sin(a) * s, rand(0.4, 0.7), 0.25, 0.8); }
+function dustBurst(x, y, z, n, sp = 2.5) {
+  for (let i = 0; i < n; i++) { const a = rand(0, 6.28), s = rand(0.5, 1) * sp; puff(0xcfc8ba, x, y + rand(0, 0.15), z, Math.cos(a) * s, rand(0.2, 1.2), Math.sin(a) * s, rand(0.5, 0.9), 0.25, 1.1, 0.45); }
 }
-function sparkBurst(x, y, z, n) {
-  for (let i = 0; i < n; i++) spawn('spark', x, y, z, rand(-4, 4), rand(1, 5), rand(-4, 4), 0.35, 0.16, 0.04, -12);
-}
-const debris = [];
-const tmpV = new V3();
-function toScreen(x, y, z) {
-  tmpV.set(x, y, z).project(camera);
-  return { x: (tmpV.x * 0.5 + 0.5) * W, y: (-tmpV.y * 0.5 + 0.5) * H, ok: tmpV.z < 1 };
-}
+function hitFx(x, y, z) { puff(0xffffff, x, y, z, 0, 0, 0, 0.09, 0.22, 0.5, 0.85); puff(0xd8d2c8, x, y, z, rand(-0.6, 0.6), rand(0.2, 0.8), rand(-0.6, 0.6), 0.3, 0.1, 0.4, 0.4); }
+const debris = [], tmpV = new V3();
+function toScreen(v) { tmpV.copy(v).project(camera); return { x: (tmpV.x * 0.5 + 0.5) * W, y: (-tmpV.y * 0.5 + 0.5) * H, ok: tmpV.z < 1 && tmpV.z > -1 }; }
 function floatText(pos, y, text, cls = '') {
-  const s = toScreen(pos.x + rand(-0.2, 0.2), y, pos.z);
-  if (!s.ok) return;
+  const s = toScreen(_v1.set(pos.x, y, pos.z)); if (!s.ok) return;
   const d = document.createElement('div'); d.className = 'float ' + cls; d.textContent = text;
-  d.style.transform = `translate(${s.x}px,${s.y}px) translate(-50%,-50%) rotate(${rand(-10, 10)}deg)`;
+  d.style.transform = `translate(${s.x}px,${s.y}px) translate(-50%,-50%)`;
   ui.appendChild(d); setTimeout(() => d.remove(), 850);
 }
 function bigText(t) { bigEl.textContent = t; bigEl.classList.remove('on'); void bigEl.offsetWidth; bigEl.classList.add('on'); }
 function setHint(t) { if (hintEl.textContent === t) return; hintEl.textContent = t; hintEl.classList.remove('pop'); void hintEl.offsetWidth; hintEl.classList.add('pop'); }
-let shake = 0, hitstop = 0;
+let shake = 0, hitstop = 0, slowT = 0, slowK = 1, camZoom = 0;
 const addShake = s => { shake = Math.max(shake, s); };
+const slow = (k, dur) => { slowK = k; slowT = dur; };
 
 /* ============ 输入 ============ */
 const joy = { x: 0, y: 0 }, keys = {};
-let yaw = Math.PI / 2, pitch = 0.3, forceYaw = null;
+let yaw = -Math.PI / 2, pitch = 0.2, forceYaw = null, lastLook = -9;
 let joyId = null, joy0 = null, lookId = null, lookLast = null;
 const joyEl = $('joy'), knob = $('knob'), layer = $('layer');
 layer.addEventListener('pointerdown', e => {
   const p = mapPt(e);
   if (e.pointerType !== 'mouse' && p.x < W * 0.45 && joyId === null) {
-    joyId = e.pointerId; joy0 = p;
-    joyEl.style.left = (p.x - 58) + 'px'; joyEl.style.top = (p.y - 58) + 'px'; joyEl.style.bottom = 'auto';
+    joyId = e.pointerId; joy0 = p; joyEl.style.left = (p.x - 56) + 'px'; joyEl.style.top = (p.y - 56) + 'px'; joyEl.style.bottom = 'auto';
   } else if (lookId === null) { lookId = e.pointerId; lookLast = p; }
   try { layer.setPointerCapture(e.pointerId); } catch (_) {}
   e.preventDefault();
@@ -370,11 +759,11 @@ layer.addEventListener('pointerdown', e => {
 layer.addEventListener('pointermove', e => {
   const p = mapPt(e);
   if (e.pointerId === joyId) {
-    let dx = p.x - joy0.x, dy = p.y - joy0.y; const l = Math.hypot(dx, dy), R = 48;
+    let dx = p.x - joy0.x, dy = p.y - joy0.y; const l = Math.hypot(dx, dy), R = 46;
     if (l > R) { dx *= R / l; dy *= R / l; }
     joy.x = dx / R; joy.y = -dy / R; knob.style.transform = `translate(${dx}px,${dy}px)`;
   } else if (e.pointerId === lookId) {
-    yaw -= (p.x - lookLast.x) * 0.007; pitch = clamp(pitch + (p.y - lookLast.y) * 0.004, 0.08, 0.9); lookLast = p;
+    yaw -= (p.x - lookLast.x) * 0.006; pitch = clamp(pitch + (p.y - lookLast.y) * 0.004, 0.02, 0.62); lookLast = p; lastLook = time;
   }
 });
 const pUp = e => {
@@ -387,408 +776,656 @@ function bindBtn(el, down, up) {
   const u = () => { if (!el.classList.contains('on')) return; el.classList.remove('on'); up && up(); };
   ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => el.addEventListener(n, u));
 }
-const bUse = $('bUse'), bGrab = $('bGrab'), bUseT = $('bUseT');
-bindBtn($('bPunch'), () => doPunch());
+const bPunch = $('bPunch'), bPunchT = $('bPunchT'), bParry = $('bParry'), bUse = $('bUse'), bGrab = $('bGrab'), bUseT = $('bUseT');
+bindBtn(bPunch, () => punchDown(), () => punchUp());
+bindBtn(bParry, () => doParry());
 bindBtn(bGrab, () => doGrab());
 bindBtn(bUse, () => useDown(), () => { useHeld = false; });
 window.addEventListener('keydown', e => {
   const k = e.key.toLowerCase(); if (e.repeat) return;
   keys[k] = true;
-  if (k === 'j') doPunch(); if (k === 'k') doGrab(); if (k === 'e') useDown();
+  if (k === 'j') punchDown(); if (k === 'l') doParry(); if (k === 'k') doGrab(); if (k === 'e') useDown();
 });
-window.addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys[k] = false; if (k === 'e') useHeld = false; });
+window.addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys[k] = false; if (k === 'j') punchUp(); if (k === 'e') useHeld = false; });
 ['contextmenu', 'gesturestart', 'dblclick'].forEach(n => document.addEventListener(n, e => e.preventDefault()));
 document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
 
-/* ============ 战斗 ============ */
-const HIT_WORDS = ['啪！', '咚！', '温柔一拳～'];
-const hittable = e => e.active && !e.ko && e.state === 'idle';
+/* ============ 咏春打斗 ============ */
+let P, e1, m1, m2, e2, e3, grandpa, senior, phone, cig, ext;
+const enemies = [], crowd = [], walkers = [];
+let attacker = null;                           // 同一时间只有一个敌人出手
+let extAvailable = false, holding = false, spraying = false, useHeld = false;
+let time = 0, started = false, frozen = false, alarmOn = false;
+const PD = 0.085;                              // 一拳 85 ms（加上顿帧 ≈ 每秒 9 拳）
+const comboEl = $('combo'), comboB = comboEl.querySelector('b'), warnEl = $('warn');
+const HITTABLE = { fight: 1, windup: 1, strike: 1, stagger: 1, stun: 1 };
+const hittable = e => e.active && !e.ko && HITTABLE[e.state];
 function nearestEnemy(maxD) {
   let best = null, bd = maxD;
   for (const e of enemies) { if (!hittable(e)) continue; const d = dist(P, e); if (d < bd) { bd = d; best = e; } }
   return best;
 }
-const faceTo = (a, b) => Math.atan2(b.g.position.x - a.g.position.x, b.g.position.z - a.g.position.z);
-
-function doPunch() {
-  if (!started || P.state !== 'free' || spraying) return;
-  if (P.punchT > 0.07) { P.queued = true; return; }
-  P.combo = (P.combo + 1) % 3; P.punchT = 0.26; P.punchHit = false; P.queued = false;
-  const e = nearestEnemy(2.8);
-  if (e) P.face = faceTo(P, e);
-  P.knock.x += Math.sin(P.face) * 2.2; P.knock.z += Math.cos(P.face) * 2.2;   // 小垫步
-  sfx.whoosh();
+function showCombo() {
+  comboB.textContent = '×' + P.combo; comboEl.classList.toggle('on', P.combo >= 2); comboEl.classList.toggle('x2', P.counterT > 0);
+  comboEl.classList.remove('hit'); void comboEl.offsetWidth; comboEl.classList.add('hit');
+}
+function punchDown() {
+  if (!started || frozen) return;
+  P.held = true; P.heldT = 0;
+  if (P.combo >= 10 && P.state === 'free' && P.stun <= 0) { P.charging = true; return; }   // 金色「寸劲」：按住蓄力
+  P.queue = Math.min(P.queue + 1, 2);
+}
+function punchUp() {
+  if (!P.held) return; P.held = false;
+  if (P.charging) { P.charging = false; if (P.heldT >= 0.4) doCun(); else P.queue = Math.min(P.queue + 1, 2); }
+}
+function startPunch() {
+  if (holding) dropExt();
+  P.queue = Math.max(0, P.queue - 1); P.punchT = PD; P.hitDone = false; P.hand ^= 1; P.fightT = 3;
+  const e = nearestEnemy(2.8); if (e) P.face = faceTo(P, e);
+  if (P.hand) sfx.whoosh();
 }
 function punchLand() {
   const fx = Math.sin(P.face), fz = Math.cos(P.face);
-  let hit = null;
   for (const e of enemies) {
     if (!hittable(e)) continue;
     const dx = e.g.position.x - P.g.position.x, dz = e.g.position.z - P.g.position.z, d = Math.hypot(dx, dz);
-    if (d < 1.85 && (dx * fx + dz * fz) / (d || 1) > 0.25) { hit = e; break; }
-  }
-  if (!hit) return;
-  const big = P.combo === 2, e = hit;
-  e.flash = 0.1; e.lean = big ? 0.75 : 0.5;
-  e.knock.set(fx, 0, fz).multiplyScalar(big ? 5.5 : 3.5);
-  addShake(big ? 0.22 : 0.13); hitstop = big ? 0.075 : 0.045;
-  sfx.punch(big);
-  const ep = e.g.position;
-  sparkBurst(ep.x - fx * 0.3, 1.4, ep.z - fz * 0.3, big ? 9 : 5);
-  floatText(ep, 2.1, HIT_WORDS[P.combo]);
-  if (e.needHits) {
-    e.hits++;
-    if (e.hits >= e.needHits) knockOut(e);
-    else setHint(`👊 再来！连按【出拳】还差 ${e.needHits - e.hits} 下`);
+    if (d < 1.4 && (dx * fx + dz * fz) / (d || 1) > 0.3) { hitEnemy(e, 1, 'punch'); return; }
   }
 }
-function knockOut(e) {
-  e.ko = true; e.state = 'dizzy'; e.t = 0; e.chatter = false; say(e, '@_@', 1.0);
+function hitEnemy(e, dmg, kind) {
+  const x2 = P.counterT > 0; if (x2) dmg *= 2;
+  e.hp -= dmg;
+  if (e.finisher && kind !== e.finisher) e.hp = Math.max(e.hp, 1);
+  if (e.needParry && P.parries < 1) e.hp = Math.max(e.hp, 6);
+  const dx = e.g.position.x - P.g.position.x, dz = e.g.position.z - P.g.position.z, d = Math.hypot(dx, dz) || 1, nx = dx / d, nz = dz / d;
+  e.knock.x += nx * 1.5; e.knock.z += nz * 1.5; e.lean = Math.min(e.lean + 0.28, 0.7); e.twist = (P.hand ? 1 : -1) * 0.25; e.hitT = 0.3; e.flash = 0.07;
+  P.combo++; P.comboT = 1.6; showCombo();
+  hitFx(e.g.position.x - nx * 0.22, e.sh - 0.05 + rand(-0.08, 0.1), e.g.position.z - nz * 0.22);
+  sfx.punch(P.combo); addShake(x2 ? 0.07 : 0.04); hitstop = P.combo === 1 ? 0.07 : 0.028;
+  if (x2 && P.combo % 3 === 0) floatText(e.g.position, e.headH + 0.1, '×2', 'small');
+  if (--e.poise <= 0) tryWindup(e);
+  if (e.hp <= 0) knockOut(e, nx, nz);
+}
+function knockOut(e, nx, nz) {
+  e.ko = true; e.state = 'ko'; e.t = 0; e.koSide = Math.random() < 0.5 ? 1 : -1; e.knock.set(nx * 2.5, 0, nz * 2.5);
+  if (attacker === e) attacker = null;
   if (markTarget === e.g) setMark(null);
-  sfx.dizzy();
+  e.sayT = 0; if (e.tag) e.tag.say.textContent = '';
 }
+function tryWindup(e) {
+  if (attacker || e.state !== 'fight' || P.state !== 'free' || e.noAttack) { e.poise = 3; return; }
+  attacker = e; e.state = 'windup'; e.wt = e.firstWind || 0.6; e.firstWind = 0; e.struck = false; e.poise = Math.round(rand(9, 13)); sfx.warn();
+}
+function doParry() {
+  if (!started || frozen || P.state !== 'free' || P.pakCd > 0 || P.stun > 0) return;
+  if (holding) dropExt();
+  P.pakT = 0.28; P.fightT = 3;
+  const e = attacker && (attacker.state === 'windup' || (attacker.state === 'strike' && !attacker.struck)) && dist(P, attacker) < 2.8 ? attacker : null;
+  if (!e) { P.pakCd = 0.45; sfx.whoosh(); return; }
+  attacker = null; e.state = 'stagger'; e.t = 0; e.lean = 0.55; P.face = faceTo(P, e);
+  P.counterT = 3.5; P.parries++; slow(0.22, 0.32); sfx.clap(); addShake(0.1);
+  const m = _v1.copy(e.g.position).lerp(P.g.position, 0.45); hitFx(m.x, P.sh, m.z);
+  floatText(e.g.position, e.headH + 0.15, '拍手！破绽！'); showCombo();
+}
+function hurtPlayer(e) {
+  const a = faceTo(e, P);
+  P.hp = Math.max(10, P.hp - 12); P.hurtT = 2; P.knock.set(Math.sin(a) * 5.5, 0, Math.cos(a) * 5.5); P.stun = 0.38; P.lean = 0.4;
+  P.combo = 0; P.queue = 0; P.charging = false; comboEl.classList.remove('on');
+  sfx.thump(); addShake(0.25); floatText(P.g.position, P.headH + 0.1, '哎哟！', 'small');
+}
+// —— 寸劲 ——
+function doCun() {
+  if (P.state !== 'free' || P.stun > 0) return;
+  const e = nearestEnemy(2.4);
+  P.combo = 0; comboEl.classList.remove('on');
+  if (!e) { P.queue = 1; return; }
+  P.state = 'cun'; P.cunT = 0; P.cunE = e; P.cunHit = false; P.face = faceTo(P, e); P.fightT = 3;
+}
+function updateCun(dt) {
+  const e = P.cunE; P.cunT += dt;
+  if (!P.cunHit) {
+    const d = dist(P, e); P.face = faceTo(P, e);
+    if (d > 0.72) moveBody(P.g.position, Math.sin(P.face) * 6 * dt, Math.cos(P.face) * 6 * dt, 0.28);
+    if (P.cunT >= 0.14) {
+      P.cunHit = true;
+      const nx = Math.sin(P.face), nz = Math.cos(P.face);
+      const fin = e.finisher === 'cun' && e.hp <= e.maxHp * 0.6;
+      e.hp = fin ? 0 : Math.max(e.finisher ? 1 : 0, e.hp - 8);
+      if (attacker === e) attacker = null;
+      e.state = 'fly'; e.t = 0; e.from = e.g.position.clone(); e.flyTo = fin ? e.cunTarget : null; e.flyV = new V3(nx * 13, 0, nz * 13); e.flyD = 0; e.lean = 0.5; e.flash = 0.1;
+      if (fin) { e.ko = true; if (markTarget === e.g) setMark(null); }
+      slow(0.18, 0.3); camZoom = 1; addShake(0.5); hitstop = 0.08; sfx.cun(); bigText('寸劲！');
+      hitFx(e.g.position.x - nx * 0.2, e.sh - 0.1, e.g.position.z - nz * 0.2); dustBurst(e.g.position.x, 0.05, e.g.position.z, 6, 1.5);
+    }
+  }
+  if (P.cunT > 0.55) P.state = 'free';
+}
+// —— 过肩摔 ——
 function doGrab() {
-  if (!started || P.state !== 'free' || spraying || P.punchT > 0) return;
-  const e = nearestEnemy(2.3);
-  if (!e) { floatText(P.g.position, 2.2, '抓了个空～', 'small'); sfx.whoosh(); return; }
-  if (e === e2) { floatText(e.g.position, 2.2, '滑不溜手！用灭火器！', 'small'); sfx.whoosh(); return; }
-  // 开始过肩摔
-  P.state = 'throw'; P.throwT = 0; P.throwE = e; P.punchT = 0;
-  e.state = 'held'; e.chatter = false; e.bubbleT = 0; e.stars.visible = false;
+  if (!started || frozen || P.state !== 'free' || P.stun > 0) return;
+  const e = nearestEnemy(1.9);
+  if (!e) { floatText(P.g.position, P.headH, '抓了个空', 'small'); sfx.whoosh(); return; }
+  if (e.finisher === 'throw' && e.hp > e.maxHp * 0.4) { floatText(e.g.position, e.headH + 0.1, '他还有劲，先打几拳！', 'small'); return; }
+  if (holding) dropExt();
+  if (attacker === e) attacker = null;
+  P.state = 'throw'; P.throwT = 0; P.throwE = e; P.punchT = 0; P.queue = 0; P.charging = false; P.fightT = 3;
+  e.state = 'held'; e.sayT = 0; if (e.tag) e.tag.say.textContent = '';
   if (markTarget === e.g) setMark(null);
   const pp = P.g.position, ep = e.g.position;
   let dx = ep.x - pp.x, dz = ep.z - pp.z; const d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d;
-  P.face = Math.atan2(dx, dz);
-  e.from = ep.clone();
-  if (e.bed) { e.land = new V3(BED_X, 0.64, -3.65); P.throwDur = 0.95; e.arc = 2.6; }
+  P.face = Math.atan2(dx, dz); e.from = ep.clone(); e.yaw0 = e.face;
+  e.final = e.finisher === 'throw';
+  if (e.final) { e.land = new V3(BED.x - 0.05, 0.6, BED.z[1]); e.landYaw = -Math.PI / 2; P.throwDur = 1.0; e.arc = 0.75; }
   else {
-    e.land = new V3(pp.x - dx * 1.7, 0, pp.z - dz * 1.7);
-    if (!inside(e.land.x, e.land.z, 0.4)) e.land.set(pp.x + dx * 1.7, 0, pp.z + dz * 1.7);
-    P.throwDur = 0.6; e.arc = 0.9;
+    e.land = new V3(pp.x - dx * 1.5, 0, pp.z - dz * 1.5);
+    if (!freeAt(e.land.x, e.land.z, 0.5)) e.land.set(pp.x + dx * 1.5, 0, pp.z + dz * 1.5);
+    e.landYaw = Math.atan2(e.land.x - pp.x, e.land.z - pp.z) + Math.PI; P.throwDur = 0.75; e.arc = 0.55;
   }
   P.face0 = P.face; P.face1 = Math.atan2(e.land.x - pp.x, e.land.z - pp.z);
-  floatText(pp, 2.3, '嘿——！'); sfx.whoosh();
+  slow(0.4, 1.1); sfx.whoosh();
 }
 function updateThrow(dt) {
-  const e = P.throwE, pp = P.g.position; P.throwT += dt;
-  const t = Math.min(P.throwT / P.throwDur, 1), ep = e.g.position;
-  const sh = 1.35;   // 肩膀高度
+  const e = P.throwE, pp = P.g.position, ep = e.g.position; P.throwT += dt;
+  const t = Math.min(P.throwT / P.throwDur, 1), shY = P.sh - 0.05;
   if (t < 0.3) {
-    const k = t / 0.3;
-    ep.lerpVectors(e.from, pp, k * 0.85); ep.y = sh * k * k;
-    e.rig.rotation.x = -k * Math.PI / 2;
+    const k = t / 0.3; ep.lerpVectors(e.from, pp, k * 0.8); ep.y = shY * k * k; e.rig.rotation.x = -k * Math.PI / 2;
   } else {
-    const k = (t - 0.3) / 0.7, kk = k * k * (3 - 2 * k);
-    ep.x = pp.x + (e.land.x - pp.x) * k; ep.z = pp.z + (e.land.z - pp.z) * k;
-    ep.y = sh + (e.land.y - sh) * kk + Math.sin(k * Math.PI) * e.arc;
-    e.rig.rotation.x = -Math.PI / 2 - k * Math.PI * 2;
-    if (e.bed) e.g.rotation.y = lerpAngle(e.g.rotation.y, 0, k);
+    const k = (t - 0.3) / 0.7, kk = k * k;
+    ep.x = lerp(lerp(e.from.x, pp.x, 0.8), e.land.x, k); ep.z = lerp(lerp(e.from.z, pp.z, 0.8), e.land.z, k);
+    ep.y = shY + (e.land.y - shY) * kk + Math.sin(k * Math.PI) * e.arc;
+    e.rig.rotation.x = -Math.PI / 2 - ease(k) * Math.PI * 2; e.face = lerpAngle(e.yaw0, e.landYaw, ease(k));
   }
-  e.rig.position.y = CEN + (0.3 - CEN) * Math.min(t / 0.3, 1);
-  P.face = lerpAngle(P.face0, P.face1, clamp((t - 0.15) / 0.5, 0, 1));
+  e.rig.position.y = lerp(e.PIV, 0.2, Math.min(t / 0.3, 1));
+  P.face = lerpAngle(P.face0, P.face1, clamp((t - 0.2) / 0.5, 0, 1));
   if (t >= 1) {
-    ep.copy(e.land); e.rig.rotation.x = -Math.PI / 2; e.rig.position.y = 0.3;
-    if (e.bed) e.g.rotation.y = 0;
-    e.ko = true; e.t = 0; e.state = e.bed ? 'bed' : 'down';
-    say(e, '已安静 💤', e.bed ? 6 : 1.8);
-    addShake(0.7); hitstop = 0.12; sfx.slam(); bigText('过肩摔！');
-    dustBurst(ep.x, ep.z, 16, e.land.y + 0.15); sparkBurst(ep.x, e.land.y + 0.6, ep.z, 8);
-    P.state = 'free'; P.throwE = null;
+    ep.copy(e.land); e.rig.rotation.x = -Math.PI / 2; e.rig.position.y = 0.2; e.face = e.landYaw; e.t = 0;
+    if (e.final) { e.hp = 0; e.ko = true; e.state = 'bed'; }
+    else { e.hp = Math.max(e.finisher ? 1 : 0, e.hp - 10); if (e.hp <= 0) { e.ko = true; e.state = 'down'; } else e.state = 'slump'; }
+    slowT = 0; addShake(0.8); hitstop = 0.11; sfx.slam(); bigText('过肩摔！');
+    dustBurst(ep.x, e.land.y + 0.05, ep.z, 16, 3.2);
+    // 砸地瞬间：低角度特写
+    const a = P.face1 + 2.2; cine.pos.set(ep.x + Math.sin(a) * 2.3, e.land.y + 0.35, ep.z + Math.cos(a) * 2.3); cine.look.set(ep.x, e.land.y + 0.35, ep.z); cine.t = 1.3;
+    P.state = 'free'; P.throwE = null; P.combo = 0; comboEl.classList.remove('on');
   }
 }
+// —— 灭火器 ——
 function useDown() {
-  if (!started || P.state !== 'free') return;
+  if (!started || frozen || P.state !== 'free') return;
   if (holding) { useHeld = true; return; }
-  if (extAvailable && P.g.position.distanceTo(EXT_POS) < 1.7) {
-    holding = true; P.armR.add(ext); ext.position.set(0, -0.56, 0.1); ext.rotation.set(Math.PI / 2, 0, 0);
-    sfx.pick(); floatText(P.g.position, 2.3, '灭火器 GET！');
-  }
+  if (extAvailable && P.g.position.distanceTo(EXT_POS) < 1.8) { holding = true; sfx.pick(); floatText(P.g.position, P.headH, '拿起灭火器'); }
 }
 function dropExt() {
-  holding = false; spraying = false; useHeld = false; extAvailable = false; sfx.spray(false);
-  scene.add(ext); ext.rotation.set(0, 0, 0); ext.position.copy(EXT_POS);
+  holding = false; spraying = false; useHeld = false; sfx.spray(false);
+  ext.rotation.set(0, 0, 0); ext.position.copy(EXT_POS);
 }
 function updateSpray(dt) {
   spraying = holding && useHeld && P.state === 'free';
   sfx.spray(spraying);
   if (!spraying) return;
-  const pp = P.g.position;
-  const target = (!e2.ko && e2.active && dist(P, e2) < 8) ? e2 : null;
-  if (target) P.face = lerpAngle(P.face, faceTo(P, target), 1 - Math.exp(-10 * dt));   // 轻微辅助瞄准
+  const pp = P.g.position, tgt = e2.sprayable && dist(P, e2) < 8 ? e2 : null;
+  if (tgt) P.face = lerpAngle(P.face, faceTo(P, tgt), 1 - Math.exp(-10 * dt));
   const fx = Math.sin(P.face), fz = Math.cos(P.face);
-  for (let i = 0; i < 2; i++)
-    spawn('fog', pp.x + fx * 0.9, 1.2, pp.z + fz * 0.9, fx * 8 + rand(-1.3, 1.3), rand(-0.8, 1.2), fz * 8 + rand(-1.3, 1.3), rand(0.45, 0.7), 0.15, 0.9);
-  if (target) {
+  for (let i = 0; i < 3; i++)                                    // 干粉白雾：细流喷出后翻卷扩散
+    puff(0xf4f6f6, pp.x + fx * 0.6, P.sh - 0.28, pp.z + fz * 0.6, fx * rand(6, 9) + rand(-0.8, 0.8), rand(-0.4, 1.0), fz * rand(6, 9) + rand(-0.8, 0.8), rand(0.7, 1.3), 0.12, rand(1.1, 1.9), 0.55);
+  if (tgt) {
     const dx = e2.g.position.x - pp.x, dz = e2.g.position.z - pp.z, d = Math.hypot(dx, dz) || 1;
     if (d < 7 && (dx * fx + dz * fz) / d > 0.8) {
-      e2.sprayT += dt; e2.lean = 0.35;
-      moveBody(e2.g.position, fx * 0.9 * dt, fz * 0.9 * dt, 0.4);
-      const k = clamp(e2.sprayT / 2, 0, 1);
-      for (const m of e2.mats) m.color.copy(m.userData.c).lerp(WHITE, k * 0.92);
-      if (e2.bubbleT < 0.2 || e2.bubble.textContent[0] !== '咳') say(e2, e2.sprayT > 1 ? '咳咳咳！别、别喷了！' : '咳咳！你干嘛！', 0.8);
+      e2.sprayT += dt; e2.bend = 0.35; e2.U.uWhite.value = clamp(e2.sprayT / 2, 0, 1) * 0.8;
+      if (e2.sayT < 0.2) say(e2, e2.sprayT > 1 ? '咳咳咳！别、别喷了！' : '咳咳！你干嘛！', 0.9);
       if (e2.sprayT >= 2) {
-        scene.attach(phone); debris.push({ m: phone, v: new V3(rand(-2, 2), 7, rand(1, 3)), t: 0 });
-        cig.visible = false; floatText(e2.g.position, 2.4, '手机飞了～'); addShake(0.25);
-        knockOut(e2);
+        scene.attach(phone); debris.push({ m: phone, v: new V3(rand(-1.5, 1.5), 4.5, rand(0.5, 2)), t: 0 }); cig.visible = false;
+        floatText(e2.g.position, e2.headH + 0.2, '手机飞了'); addShake(0.2);
+        e2.sprayable = false; e2.state = 'stun'; e2.t = 0; e2.active = true; e2.gesture = null;
       }
     }
   }
 }
-const WHITE = new THREE.Color(0xffffff);
 
-/* ============ 每帧更新 ============ */
-let time = 0, started = false, frozen = false, camExtra = 11, alarmOn = false;
+/* —— 小护士每帧 —— */
 function updatePlayer(dt) {
   const pp = P.g.position;
   let ix = joy.x + (keys.d ? 1 : 0) - (keys.a ? 1 : 0), iy = joy.y + (keys.w ? 1 : 0) - (keys.s ? 1 : 0);
   let l = Math.hypot(ix, iy); if (l > 1) { ix /= l; iy /= l; l = 1; }
   const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -fz, rz = fx;
-  let mx = 0, mz = 0;
-  if (P.state === 'free' && started) {
-    const sp = (spraying ? 2.2 : 4.4) * (P.punchT > 0 ? 0.3 : 1);
-    mx = (fx * iy + rx * ix) * sp; mz = (fz * iy + rz * ix) * sp;
-    if (l > 0.1 && !spraying && P.punchT <= 0) P.face = lerpAngle(P.face, Math.atan2(mx, mz), 1 - Math.exp(-14 * dt));
-  } else l = 0;
-  moveBody(pp, (mx + P.knock.x) * dt, (mz + P.knock.z) * dt, 0.4);
+  P.comboT -= dt; if (P.comboT <= 0 && P.combo > 0 && !P.charging) { P.combo = 0; comboEl.classList.remove('on'); }
+  if (P.counterT > 0) { P.counterT -= dt; if (P.counterT <= 0) comboEl.classList.remove('x2'); }
+  P.pakCd -= dt; P.pakT -= dt; P.fightT -= dt; P.hurtT -= dt; P.stun -= dt; P.lean *= Math.exp(-6 * dt);
+  if (P.hurtT <= 0 && P.hp < 100) P.hp = Math.min(100, P.hp + 9 * dt);
+  if (P.held) P.heldT += dt;
+  const tgt = nearestEnemy(3.2); P.tgt = tgt; if (tgt) P.fightT = Math.max(P.fightT, 0.5);
+  let mx = 0, mz = 0, moving = 0;
+  const free = P.state === 'free' && started && P.stun <= 0;
+  if (free) {
+    if (P.punchT <= 0 && (P.queue > 0 || (P.held && !P.charging))) startPunch();
+    const busy = P.punchT > 0 || P.charging || P.pakT > 0;
+    const sp = spraying ? 1.4 : busy ? 0.9 : 3.3;
+    mx = (fx * iy + rx * ix) * sp; mz = (fz * iy + rz * ix) * sp; moving = l * sp / 3.3;
+    if (l > 0.1 && !spraying && !busy) P.face = lerpAngle(P.face, Math.atan2(mx, mz), 1 - Math.exp(-12 * dt));
+    if (tgt && (busy || P.fightT > 2.4) && l < 0.3) {                 // 连打时自动贴上去，保持一臂距离
+      P.face = lerpAngle(P.face, faceTo(P, tgt), 1 - Math.exp(-18 * dt));
+      const d = dist(P, tgt); if (d > 1.0 && P.punchT > 0) { mx += Math.sin(P.face) * 2.6; mz += Math.cos(P.face) * 2.6; moving = 0.6; }
+    }
+  }
+  if (P.punchT > 0) { P.punchT -= dt; if (P.punchT <= PD * 0.5 && !P.hitDone) { P.hitDone = true; punchLand(); } }
+  if (P.state === 'cun') updateCun(dt);
+  if (P.state === 'throw') updateThrow(dt);
+  moveBody(pp, (mx + P.knock.x) * dt, (mz + P.knock.z) * dt, 0.28);
   P.knock.multiplyScalar(Math.exp(-9 * dt));
-  P.moveAmt += (l - P.moveAmt) * (1 - Math.exp(-12 * dt));
-  P.walk += dt * 11 * Math.max(l, 0.3);
-  const sw = Math.sin(P.walk) * 0.85 * P.moveAmt;
-  P.legL.rotation.x = sw; P.legR.rotation.x = -sw;
-  let aL = -sw * 0.9, aR = sw * 0.9, hop = Math.abs(Math.sin(P.walk)) * 0.06 * P.moveAmt, twist = 0, leanF = P.moveAmt * 0.12;
-  if (holding) { aR = spraying ? -1.5 : -1.1; if (spraying) aL = -1.3; }
-  if (P.punchT > 0) {
-    P.punchT -= dt;
-    const el = 0.26 - P.punchT, k = Math.sin(Math.PI * clamp(el / 0.26, 0, 1));
-    if (P.combo === 0) { aL = -1.65 * k; aR = -0.5 * k; twist = -0.45 * k; }
-    else if (P.combo === 1) { aR = -1.65 * k; aL = -0.5 * k; twist = 0.45 * k; }
-    else { aR = -2.7 * k; aL = -0.4 * k; hop += 0.28 * k; twist = 0.3 * k; }
-    leanF = 0.2 * k;
-    if (el >= 0.09 && !P.punchHit) { P.punchHit = true; punchLand(); }
-    if (P.punchT <= 0 && P.queued) { P.punchT = 0; doPunch(); }
+  for (const e of enemies) {                                           // 不和敌人重叠
+    if (!hittable(e)) continue; const d = dist(P, e);
+    if (d < 0.62 && d > 0.001) { const k = (0.62 - d) / d * 0.5, dx = (e.g.position.x - pp.x) * k, dz = (e.g.position.z - pp.z) * k; moveBody(e.g.position, dx, dz, 0.3); moveBody(pp, -dx, -dz, 0.28); }
   }
-  if (P.state === 'throw') {
-    updateThrow(dt);
-    const t = clamp(P.throwT / (P.throwDur || 0.6), 0, 1);
-    aL = aR = t < 0.3 ? -2.9 * (t / 0.3) : -2.9 + 2.2 * ((t - 0.3) / 0.7);
-    leanF = t < 0.3 ? -0.25 : 0.45; hop += Math.sin(t * Math.PI) * 0.15;
-  }
-  P.armL.rotation.x = aL; P.armR.rotation.x = aR;
-  P.b.position.y = -CEN + hop; P.b.rotation.y = twist; P.rig.rotation.x = leanF;
-  P.g.rotation.y = P.face;
+  P.moveAmt += (clamp(moving * 2, 0, 2) - P.moveAmt) * (1 - Math.exp(-10 * dt));
   updateSpray(dt);
-}
-function updateEnemy(e, dt) {
-  const ep = e.g.position; e.t += dt;
-  if (e.flash > 0) { e.flash -= dt; const v = e.flash > 0 ? 0.9 : 0; for (const m of e.mats) m.emissive.setScalar(v); }
-  if (e.state === 'idle') {
-    if (!e.g.visible) return;
-    const d = dist(P, e), toP = faceTo(e, P);
-    if (e.active) e.face = lerpAngle(e.face, toP, 1 - Math.exp(-6 * dt));
-    e.g.rotation.y = e.face;
-    let mvx = e.knock.x, mvz = e.knock.z, walking = 0;
-    if (e.chase && e.chatter && d > 1.45 && e.lean < 0.1) { mvx += Math.sin(toP) * 1.9; mvz += Math.cos(toP) * 1.9; walking = 1; }
-    moveBody(ep, mvx * dt, mvz * dt, 0.42);
-    if (ep.x < e.minX) ep.x = e.minX;
-    e.knock.multiplyScalar(Math.exp(-7 * dt)); e.lean *= Math.exp(-5 * dt);
-    e.rig.rotation.x = -e.lean;
-    e.walk += dt * 9 * walking; const sw = Math.sin(e.walk) * 0.7 * walking;
-    e.legL.rotation.x = sw; e.legR.rotation.x = -sw;
-    e.b.position.y = -CEN + Math.abs(Math.sin(e.t * 5)) * 0.04;
-    // 骂人挥拳 / 轻推
-    let aR = 0, aL = 0;
-    if (e.chatter || e.bubbleT > 0) aR = -2.3 + Math.sin(e.t * 12) * 0.35;
-    if (e === e2) aL = -1.9 + Math.sin(e.t * 3) * 0.08;
-    if (e.pushT > 0) { e.pushT -= dt; aL = aR = -1.5; }
-    e.armR.rotation.x = aR; e.armL.rotation.x = aL;
-    e.pushCd -= dt;
-    if (e.chatter && d < 1.6 && e.pushCd <= 0 && P.state === 'free' && e.lean < 0.1) {
-      e.pushCd = e.chase ? rand(1.6, 2.4) : rand(2.6, 4); e.pushT = 0.3;
-      P.knock.set(Math.sin(toP), 0, Math.cos(toP)).multiplyScalar(6.5);
-      floatText(P.g.position, 2.2, '哎哟', 'small'); sfx.push();
-    }
-    if (e.chatter && e.bubbleT <= 0 && e.lines.length) { e.lineI = (e.lineI + 1) % e.lines.length; say(e, e.lines[e.lineI], 2.6); }
-    if (e === e2 && cig.visible && Math.random() < dt * 5) spawn('fog', ep.x + Math.sin(e.face) * 0.5, 1.75, ep.z + Math.cos(e.face) * 0.5, rand(-0.2, 0.2), 0.9, rand(-0.2, 0.2), 1.0, 0.05, 0.22);
-  } else if (e.state === 'dizzy') {
-    e.g.rotation.y += 17 * dt; e.stars.visible = true; e.stars.rotation.y -= 25 * dt;
-    e.rig.rotation.x = -0.25; e.armL.rotation.x = e.armR.rotation.x = -2.6;
-    moveBody(ep, e.knock.x * dt, e.knock.z * dt, 0.42); e.knock.multiplyScalar(Math.exp(-7 * dt));
-    if (e.t > 0.75) { e.state = 'fall'; e.t = 0; }
-  } else if (e.state === 'fall') {
-    const k = Math.min(e.t / 0.3, 1), kk = k * k;
-    e.rig.rotation.x = -0.25 - (Math.PI / 2 - 0.25) * kk; e.rig.position.y = CEN + (0.3 - CEN) * kk;
-    if (k >= 1) {
-      e.state = 'down'; e.t = 0; addShake(0.3); sfx.thump(); dustBurst(ep.x, ep.z, 9); say(e, '已安静 💤', 1.8);
-    }
-  } else if (e.state === 'down') {
-    e.stars.rotation.y -= 6 * dt; e.armL.rotation.x = e.armR.rotation.x = -0.3;
-    if (e.t > 1.9) { e.state = 'fade'; e.t = 0; e.stars.visible = false; for (const m of e.mats) m.transparent = true; }
-  } else if (e.state === 'fade') {
-    const o = Math.max(1 - e.t / 0.8, 0); for (const m of e.mats) m.opacity = o;
-    if (o <= 0) { e.state = 'gone'; e.g.visible = false; e.bubbleT = 0; }
-  } else if (e.state === 'bed') {
-    e.armL.rotation.x = e.armR.rotation.x = -0.2;
+
+  // —— 上肢姿势（问手/护手 → 日字冲拳沿中线交替）——
+  const sh = P.sh, R = P.reach, L_ = P.ikL, R_ = P.ikR, guard = P.fightT > 0 && P.state === 'free' ? 1 : 0, k = 1 - Math.exp(-40 * dt);
+  P.bend = 0; P.twist = 0;
+  setIK(L_, 0.035, sh - 0.1, R * 0.8, guard, k); setIK(R_, -0.035, sh - 0.2, R * 0.48, guard, k);
+  if (P.punchT > 0 || (P.held && !P.charging && P.fightT > 2.5)) {
+    const p = clamp(1 - P.punchT / PD, 0, 1), out = R * (0.5 + 0.6 * Math.sin(p * Math.PI * 0.5)), back = R * (1.05 - 0.6 * p);
+    const hit = P.hand ? R_ : L_, oth = P.hand ? L_ : R_;
+    setIK(hit, 0, sh - 0.02, out, 1, 0.8); setIK(oth, 0, sh - 0.17, back, 1, 0.8); P.bend = 0.07; P.twist = (P.hand ? 1 : -1) * 0.06;
   }
+  if (P.pakT > 0) { const p = 1 - P.pakT / 0.28; setIK(L_, 0.24 - 0.4 * Math.min(p * 2.2, 1), sh, R * 0.85, 1, 0.9); P.twist = -0.2 * Math.sin(p * Math.PI); }
+  if (P.charging) { setIK(R_, rand(-0.006, 0.006), sh - 0.08, R * 0.78, 1, 0.5); setIK(L_, 0.06, sh - 0.12, R * 0.5, 1, 0.5); P.bend = 0.05; }
+  if (P.state === 'cun') { const hitK = P.cunHit ? 1 : 0; setIK(R_, 0, sh - 0.06, R * (0.8 + 0.4 * hitK), 1); setIK(L_, 0.06, sh - 0.14, R * 0.4, 1); P.bend = 0.05 + 0.22 * hitK; P.twist = 0.25 * hitK; }
+  if (P.state === 'throw') {
+    const e = P.throwE, t = clamp(P.throwT / P.throwDur, 0, 1);
+    wl(P, _v1.set(e.g.position.x, e.g.position.y + e.rig.position.y, e.g.position.z), _v2);
+    setIK(L_, _v2.x + 0.12, _v2.y, _v2.z, 1); setIK(R_, _v2.x - 0.12, _v2.y, _v2.z, 1);
+    P.bend = t < 0.3 ? -0.15 : 0.45 * Math.sin((t - 0.3) / 0.7 * Math.PI * 0.9);
+  } else if (holding) {
+    if (spraying) { setIK(R_, -0.1, sh - 0.3, 0.42, 1, 0.5); setIK(L_, 0.06, sh - 0.3, 0.4, 1, 0.5); }
+    else { setIK(R_, -0.2, sh - 0.52, 0.2, 1, 0.5); L_.tw = 0; }
+  }
+  animate(P, dt);
+  if (holding) { wpos(P.b.rHand, _v1); ext.position.set(_v1.x + Math.sin(P.face) * 0.06, _v1.y - 0.34, _v1.z + Math.cos(P.face) * 0.06); ext.rotation.y = P.face; }
 }
-function updateExtras(dt) {
-  if (senior.g.visible) {
-    senior.t += dt;
-    if (senior.stretch) {
-      const k = Math.min(senior.t / 0.5, 1);
-      senior.armL.rotation.x = senior.armR.rotation.x = -2.9 * k; senior.armL.rotation.z = 0.5 * k; senior.armR.rotation.z = -0.5 * k;
-      senior.rig.rotation.x = -0.18 * k + Math.sin(senior.t * 3) * 0.03;
+
+/* —— 敌人 AI —— */
+function updateEnemy(e, dt) {
+  if (!e.visible) return;
+  const ep = e.g.position; e.t += dt;
+  if (e.flash > 0) { e.flash -= dt; const v = e.flash > 0 ? 0.16 : 0; for (const m of e.mats) m.emissive.setScalar(v); }
+  e.hitT -= dt; e.twist *= Math.exp(-10 * dt);
+  const d = dist(P, e), toP = faceTo(e, P), sh = e.sh, R = e.reach;
+  let move = 0;
+  e.ikL.tw = 0; e.ikR.tw = 0;
+  const walkTo = (ang, sp) => { moveBody(ep, Math.sin(ang) * sp * dt, Math.cos(ang) * sp * dt, 0.3); move = sp / 1.5; };
+  const slide = () => { moveBody(ep, e.knock.x * dt, e.knock.z * dt, 0.3); e.knock.multiplyScalar(Math.exp(-8 * dt)); };
+  switch (e.state) {
+    case 'idle': {
+      if (e.lookAtP) e.face = lerpAngle(e.face, toP, 1 - Math.exp(-5 * dt));
+      e.lean *= Math.exp(-5 * dt); e.bend *= Math.exp(-3 * dt);
+      if (e.gesture === 'scold' && e.sayT > 0) setIK(e.ikR, -0.12, sh + 0.02 + Math.sin(e.t * 13) * 0.05, R * 0.85, 1, 0.3);
+      if (e.gesture === 'phone') { setIK(e.ikL, 0.16, sh + 0.12 + Math.sin(e.t * 2) * 0.02, R * 0.72, 1, 0.3); if (e.sayT > 0) setIK(e.ikR, -0.2, sh - 0.1 + Math.sin(e.t * 9) * 0.05, R * 0.6, 1, 0.3); else setIK(e.ikR, -0.06, sh + 0.14, 0.2, 1, 0.2); }
+      if (e.gesture === 'tug') { const o = Math.sin(e.t * 7) * 0.08; setIK(e.ikL, 0.14, sh - 0.42, R * 0.8 + o, 1, 0.4); setIK(e.ikR, -0.14, sh - 0.42, R * 0.8 + o, 1, 0.4); e.bend = 0.3 + o; }
+      break;
     }
-    if (alarmOn) senior.g.rotation.y = lerpAngle(senior.g.rotation.y, Math.PI / 2, 0.1);
+    case 'fight': {
+      e.face = lerpAngle(e.face, toP, 1 - Math.exp(-7 * dt)); e.lean *= Math.exp(-4.5 * dt); e.bend *= Math.exp(-4 * dt);
+      if (e.hitT <= 0) { if (d > 1.12) walkTo(toP, e.speed); else if (d < 0.75) walkTo(toP + Math.PI, 0.8); }
+      slide();
+      setIK(e.ikL, 0.16, sh - 0.2, R * 0.55, 0.8, 0.2); setIK(e.ikR, -0.16, sh - 0.25, R * 0.45, 0.8, 0.2);
+      if (e.hitT > 0) { setIK(e.ikL, 0.4, sh - 0.1, 0.1, 0.7, 0.4); setIK(e.ikR, -0.4, sh - 0.15, 0.1, 0.7, 0.4); }
+      if (e.hitT <= 0 && d < 2.2) e.atkCd -= dt;
+      if (e.atkCd <= 0 && d < 1.9) { e.atkCd = 0.4; tryWindup(e); }
+      break;
+    }
+    case 'windup': {
+      e.face = lerpAngle(e.face, toP, 1 - Math.exp(-8 * dt)); e.lean *= Math.exp(-4 * dt); e.wt -= dt;
+      if (d > 1.25) walkTo(toP, 1.4); slide();
+      if (e.atk === 'push') { setIK(e.ikL, 0.2, sh - 0.12, 0.12, 1, 0.3); setIK(e.ikR, -0.2, sh - 0.12, 0.12, 1, 0.3); e.bend = -0.12; }
+      else { setIK(e.ikR, -0.42, sh + 0.32, -0.12, 1, 0.3); setIK(e.ikL, 0.15, sh - 0.2, R * 0.5, 0.8, 0.3); e.twist = -0.3; }
+      if (e.wt <= 0) { e.state = 'strike'; e.t = 0; sfx.whoosh(); }
+      break;
+    }
+    case 'strike': {
+      slide();
+      if (e.atk === 'push') { setIK(e.ikL, 0.14, sh - 0.1, R * 1.05, 1, 0.7); setIK(e.ikR, -0.14, sh - 0.1, R * 1.05, 1, 0.7); e.bend = 0.2; }
+      else { setIK(e.ikR, 0.02, sh - 0.02, R * 1.05, 1, 0.7); e.twist = 0.35; e.bend = 0.15; }
+      if (e.t < 0.12 && d > 0.9) walkTo(toP, 3.5);
+      if (e.t >= 0.12 && !e.struck) { e.struck = true; if (d < 1.9 && (P.state === 'free')) hurtPlayer(e); }
+      if (e.t > 0.34) { e.state = 'fight'; e.atkCd = rand(2.0, 3.4); if (attacker === e) attacker = null; }
+      break;
+    }
+    case 'stagger': {                                               // 被拍手格开：门户大开
+      slide(); e.lean = lerp(e.lean, 0.4, 1 - Math.exp(-6 * dt));
+      setIK(e.ikR, -0.6, sh - 0.2, 0.05, 1, 0.3); setIK(e.ikL, 0.5, sh - 0.3, 0.0, 1, 0.3);
+      if (e.t > 1.6) { e.state = 'fight'; e.atkCd = rand(1.8, 2.8); }
+      break;
+    }
+    case 'stun': {                                                  // 被干粉呛到
+      slide(); e.bend = 0.4 + Math.sin(e.t * 16) * 0.08; e.lean *= Math.exp(-4 * dt);
+      setIK(e.ikR, -0.03, sh + 0.12, 0.2, 1, 0.3); setIK(e.ikL, 0.3, sh - 0.3, 0.3, 0.6, 0.3);
+      e.U.uWhite.value = Math.max(0.3, e.U.uWhite.value - dt * 0.12);
+      if (Math.random() < dt * 6) puff(0xf4f6f6, ep.x, sh + 0.1, ep.z, rand(-0.3, 0.3), 0.5, rand(-0.3, 0.3), 0.8, 0.1, 0.5, 0.35);
+      if (e.t > 2.4) { e.state = 'fight'; e.atkCd = 1.2; say(e, '咳咳……你敢喷我？！', 2.2); }
+      break;
+    }
+    case 'fly': {                                                   // 被寸劲打飞
+      if (e.flyTo) {
+        const k = Math.min(e.t / 0.5, 1); ep.lerpVectors(e.from, e.flyTo, k); ep.y = lerp(0, e.flyTo.y - 0.2, k) + Math.sin(k * Math.PI) * 0.55;
+        e.rig.rotation.x = -1.57 * ease(k); e.rig.position.y = lerp(e.PIV, 0.25, k); e.face = lerpAngle(e.face, -Math.PI / 2, k);
+        if (k >= 1) { e.state = 'rest'; e.t = 0; ep.y = e.flyTo.y - 0.2; addShake(0.6); sfx.slam(); sfx.clatter(); dustBurst(ep.x, 0.5, ep.z, 12, 2.5); }
+      } else {
+        const sp = e.flyV.length(), hit = moveBody(ep, e.flyV.x * dt, e.flyV.z * dt, 0.32); e.flyD += sp * dt;
+        e.flyV.multiplyScalar(Math.exp(-3.2 * dt));
+        const k = clamp(e.flyD / 3.4, 0, 1); ep.y = Math.sin(k * Math.PI) * 0.3; e.rig.rotation.x = -1.2 * k; e.rig.position.y = lerp(e.PIV, 0.45, k);
+        if (hit || e.flyD >= 3.5 || sp < 1.2) {
+          ep.y = 0; e.t = 0; addShake(hit ? 0.6 : 0.35); sfx.slam(); dustBurst(ep.x, hit ? 0.9 : 0.05, ep.z, hit ? 14 : 8, 2.5);
+          if (e.hp <= 0) { e.ko = true; e.state = 'down'; if (markTarget === e.g) setMark(null); } else e.state = 'slump';
+        }
+      }
+      break;
+    }
+    case 'slump': {                                                 // 躺地 → 爬起来
+      e.rig.rotation.x = lerp(e.rig.rotation.x, -Math.PI / 2, 1 - Math.exp(-12 * dt)); e.rig.position.y = lerp(e.rig.position.y, 0.2, 1 - Math.exp(-12 * dt));
+      if (e.t > 1.0) { e.state = 'getup'; e.t = 0; }
+      break;
+    }
+    case 'getup': {
+      const k = Math.min(e.t / 0.6, 1); e.rig.rotation.x = -Math.PI / 2 * (1 - ease(k)); e.rig.position.y = lerp(0.2, e.PIV, ease(k)); e.lean = 0; e.face = lerpAngle(e.face, toP, 0.1);
+      if (k >= 1) { e.rig.rotation.x = 0; e.state = 'fight'; e.atkCd = rand(1, 2); }
+      break;
+    }
+    case 'ko': {                                                    // 软倒：膝弯 → 侧倒
+      slide(); const a = clamp(e.t / 0.4, 0, 1), b = clamp((e.t - 0.3) / 0.5, 0, 1);
+      e.knee = a * (1 - b * 0.6); e.bend = 0.25 * a; e.lean *= Math.exp(-6 * dt);
+      e.rig.rotation.z = e.koSide * ease(b) * Math.PI / 2; e.rig.position.y = lerp(e.PIV - a * 0.3, 0.2, ease(b));
+      setIK(e.ikL, 0.3, sh - 0.6, 0.1, 0.5, 0.2); setIK(e.ikR, -0.3, sh - 0.6, 0.1, 0.5, 0.2);
+      if (e.t > 0.8) { e.state = 'down'; e.t = 0; sfx.thump(); addShake(0.15); dustBurst(ep.x, 0.05, ep.z, 6, 1.6); }
+      break;
+    }
+    case 'down': if (e.t > 2.2) { e.state = 'fade'; e.t = 0; for (const m of e.mats) m.transparent = true; } break;
+    case 'fade': { const o = Math.max(1 - e.t / 0.8, 0); for (const m of e.mats) m.opacity = o; if (e.faceParts) for (const f of e.faceParts) f.visible = o > 0.5; if (o <= 0) { e.state = 'gone'; e.visible = false; e.g.visible = false; } break; }
+  }
+  if (e.state === 'held' || e.state === 'bed' || e.state === 'rest' || e.state === 'down' || e.state === 'slump') { e.lean = 0; e.bend = 0; e.knee *= 0.9; }
+  e.moveAmt += (clamp(move, 0, 1.6) - e.moveAmt) * (1 - Math.exp(-10 * dt));
+  if (e.state !== 'gone') animate(e, e.state === 'down' || e.state === 'bed' || e.state === 'rest' ? 0 : dt);
+}
+
+/* ============ 演员表 ============ */
+const SEAT_Y = 0.47;
+function setShadow(c, on) { for (const m of c.meshes) m.castShadow = on; }
+function makeEnemy(o) {
+  const e = makeChar('x', { ...o, angry: true, tag: true });
+  Object.assign(e, { hp: o.hp, maxHp: o.hp, active: false, ko: false, atkCd: 1.6, poise: 10, hitT: 0, speed: o.speed || 1.7, atk: o.atk || 'swing', finisher: o.finisher || null, sprayT: 0 });
+  enemies.push(e); return e;
+}
+function engage(e, line) { e.active = true; e.state = 'fight'; e.gesture = null; e.lookAtP = true; setShadow(e, true); if (line) say(e, line, 2.2); setMark(e.g, e.headH + 0.55); }
+function buildCast() {
+  P = makeChar('m', { shirt: 0xf2a3bb, pants: 0xf2a3bb, shoe: 0xf4f4f4, skin: 0xedc3a6, shadow: true });
+  P.g.position.set(-4.4, 0, 3.0); P.face = -Math.PI / 2;
+  Object.assign(P, { hp: 100, combo: 0, comboT: 0, counterT: 0, parries: 0, held: false, heldT: 0, charging: false, queue: 0, punchT: 0, hitDone: true, hand: 0,
+    pakT: 0, pakCd: 0, fightT: 0, hurtT: 0, stun: 0, state: 'free', tgt: null });
+
+  e1 = makeEnemy({ name: '把医院当酒店的家属', hp: 30, finisher: 'cun', wide: 1.16, height: 1.71, shirt: 0xa8a294, pants: 0x3a3d44, hair: 0x1a1612, bald: true, atk: 'swing' });
+  e1.g.position.set(-8, 0, 2.55); e1.face = 0; e1.cunTarget = CHAIR_HIT; e1.gesture = 'scold';
+  m1 = makeEnemy({ name: '跟班亲戚', hp: 22, height: 1.74, shirt: 0x4d5f55, pants: 0x2b2f38, atk: 'push' });
+  m1.g.position.set(-9.15, 0, 2.2); m1.face = 0.3; m1.noAttack = true;
+  m2 = makeEnemy({ name: '跟班亲戚', hp: 22, height: 1.68, shirt: 0x7b4f43, pants: 0x4a4f58, hair: 0x2a221c, atk: 'push' });
+  m2.g.position.set(-6.9, 0, 2.15); m2.face = -0.3; m2.needParry = true; m2.firstWind = 1.3;
+  e2 = makeEnemy({ name: '禁烟牌下直播的家属', hp: 26, height: 1.76, shirt: 0x39466a, pants: 0x23262c, sleeve: 0.46 });
+  e2.g.position.set(8.0, 0, -1.05); e2.face = 0.5; e2.gesture = 'phone';
+  e3 = makeEnemy({ name: '凌晨按铃二十次的大哥', hp: 36, finisher: 'throw', wide: 1.1, height: 1.82, stripe: true, shirt: 0x4f7fb5, pants: 0x4f7fb5, shoe: 0x6b4a33, atk: 'push', speed: 1.5 });
+  e3.g.position.set(17.15, 0, 7.5); e3.face = 1.0; e3.gesture = 'tug';
+  scene.updateMatrixWorld(true);
+  for (const e of enemies) animate(e, 0);
+  // 手机 + 香烟
+  animate(e2, 0.5); e2.g.updateMatrixWorld(true);
+  { const h = wpos(e2.b.lHand); phone = part(e2, e2.b.lHand, new THREE.BoxGeometry(0.075, 0.15, 0.012), M.black, h.x, h.y + 0.06, h.z + 0.04);
+    const r = wpos(e2.b.rHand); cig = part(e2, e2.b.rHand, new THREE.CylinderGeometry(0.005, 0.005, 0.08, 6), M.paper, r.x, r.y + 0.02, r.z + 0.06, 1.2); }
+
+  grandpa = makeChar('x', { name: '靠窗的大爷', stripe: true, shirt: 0x4f7fb5, pants: 0x4f7fb5, hair: 0xb9b9b9, height: 1.66 });
+  grandpa.face = -Math.PI / 2; grandpa.g.position.set(BED.x + 0.1, 0.5, BED.z[2]); grandpa.rig.rotation.x = -Math.PI / 2; grandpa.rig.position.y = 0.2; animate(grandpa, 0); grandpa.static = true;
+
+  senior = makeChar('m', { name: '师姐', shirt: 0x9fc6e8, pants: 0x9fc6e8, shoe: 0xf4f4f4, skin: 0xedc3a6 });
+  senior.g.position.set(-6.9, 0, 4.25); senior.face = Math.PI; senior.g.visible = false; senior.visible = false;
+
+  // 背景：候诊区坐着的人、走廊散步的病号
+  const sitters = [[-12.44, -3.12, 0, { stripe: true, shirt: 0x4f7fb5, pants: 0x4f7fb5, hair: 0x8e8e8e }], [-11.32, -3.12, 0, { shirt: 0x6a7480, pants: 0x30343c }],
+    [-4.6, -3.12, 0, { shirt: 0x8a6f5a, pants: 0x3b3f47, bald: true }], [9.88, 1.64, Math.PI, { stripe: true, shirt: 0x4f7fb5, pants: 0x4f7fb5 }], [21.3, -1.64, 0, { shirt: 0x556b4f, pants: 0x2b2f38, hair: 0x777777 }]];
+  for (const [x, z, f, o] of sitters) { const c = makeChar('x', { ...o, height: rand(1.62, 1.75) }); c.g.position.set(x, 0, z); c.face = f; sitPose(c, SEAT_Y); }
+  for (const [x, z, dir] of [[18, 0.9, 1], [22.5, -0.8, -1]]) {
+    const c = makeChar('x', { stripe: true, shirt: 0x4f7fb5, pants: 0x4f7fb5, height: 1.68, hair: dir > 0 ? 0x999999 : 0x17130f });
+    c.g.position.set(x, 0, z); c.dir = dir; c.face = dir * Math.PI / 2; c.moveAmt = 0.75; walkers.push(c);
+  }
+  // 灭火器
+  ext = new THREE.Group();
+  const add = (geo, mat, x, y, z, rx = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.x = rx; ext.add(m); return m; };
+  add(new THREE.CylinderGeometry(0.075, 0.075, 0.42, 14), M.red, 0, 0.21, 0); add(new THREE.SphereGeometry(0.075, 12, 8), M.red, 0, 0.42, 0);
+  add(new THREE.CylinderGeometry(0.025, 0.03, 0.08, 8), M.metal, 0, 0.52, 0); add(new THREE.BoxGeometry(0.03, 0.025, 0.14), M.black, 0, 0.57, 0.04);
+  add(new THREE.CylinderGeometry(0.012, 0.012, 0.3, 6), M.black, 0.05, 0.42, 0.08, 0.5); add(new THREE.BoxGeometry(0.1, 0.12, 0.005), M.paper, 0, 0.24, 0.074);
+  ext.position.copy(EXT_POS); scene.add(ext);
+}
+
+// 目标指示
+const marker = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.2, 4), new THREE.MeshBasicMaterial({ color: 0xffd23a, toneMapped: false }));
+marker.rotation.x = Math.PI; marker.visible = false; scene.add(marker);
+let markTarget = null, markH = 2.3;
+function setMark(obj, h = 2.3) { markTarget = obj; markH = h; }
+
+/* ============ 相机：越肩第三人称 + 射线防穿墙 ============ */
+const camHead = new V3(), cine = { pos: new V3(), look: new V3(), t: 0 }, ray = new THREE.Raycaster(), _o = new V3(), _n = new V3(), _lk = new V3();
+let camLen = 3;
+function updateCamera(rdt) {
+  const pp = P.g.position;
+  if (forceYaw !== null) yaw = lerpAngle(yaw, forceYaw, 1 - Math.exp(-3 * rdt));
+  else if (P.tgt && time - lastLook > 1.2 && lookId === null && started) yaw = lerpAngle(yaw, faceTo(P, P.tgt), 1 - Math.exp(-1.6 * rdt));
+  const k = 1 - Math.exp(-12 * rdt);
+  camHead.x += (pp.x - camHead.x) * k; camHead.z += (pp.z - camHead.z) * k; camHead.y = 1.42;
+  camZoom *= Math.exp(-2.4 * rdt); shake *= Math.exp(-9 * rdt);
+  const sx = (Math.random() - 0.5) * shake, sy = (Math.random() - 0.5) * shake;
+  camera.fov = 58 - camZoom * 12; camera.updateProjectionMatrix();
+  if (cine.t > 0) {
+    cine.t -= rdt;
+    _n.subVectors(cine.pos, cine.look); const len = _n.length(); _n.divideScalar(len);
+    ray.set(cine.look, _n); ray.far = len + 0.3; const hit = ray.intersectObjects(camBlock, false);
+    const L = hit.length ? Math.max(0.5, hit[0].distance - 0.3) : len;
+    camera.position.copy(cine.look).addScaledVector(_n, L); camera.position.x += sx; camera.position.y += sy;
+    camera.lookAt(cine.look); return;
+  }
+  const full = 3.0 - camZoom * 1.3, fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -fz, rz = fx, cp = Math.cos(pitch), sp = Math.sin(pitch);
+  _o.set(rx * 0.42 - fx * cp * full, sp * full + 0.14, rz * 0.42 - fz * cp * full);
+  const len = _o.length(); _n.copy(_o).divideScalar(len);
+  ray.set(camHead, _n); ray.far = len + 0.35;
+  const hits = ray.intersectObjects(camBlock, false);
+  let L = hits.length ? Math.max(0.3, hits[0].distance - 0.3) : len;      // 被墙/吊顶挡住就拉近
+  if (camHead.y + _n.y * L > WH - 0.2) L = (WH - 0.2 - camHead.y) / _n.y;
+  camLen = L < camLen ? L : camLen + (L - camLen) * (1 - Math.exp(-5 * rdt));
+  camera.position.copy(camHead).addScaledVector(_n, camLen); camera.position.x += rx * sx; camera.position.z += rz * sx; camera.position.y += sy;
+  _lk.set(camHead.x + rx * 0.42 + fx * cp * 4, camHead.y + 0.14 - sp * 2.2, camHead.z + rz * 0.42 + fz * cp * 4);
+  camera.lookAt(_lk);
+  P.g.visible = camLen > 0.55;
+  sun.position.set(camHead.x + 0.5, 6.5, camHead.z + 0.3); sun.target.position.set(camHead.x, 0, camHead.z);
+}
+
+/* ============ HUD ============ */
+const miniCtx = $('mini').getContext('2d'), hpFill = $('hpfill');
+function drawMini() {
+  const x = miniCtx, S = 9, pp = P.g.position, cy_ = Math.cos(yaw), sy_ = Math.sin(yaw);
+  const tr = (wx, wz) => { const dx = wx - pp.x, dz = wz - pp.z; return [104 + (-dx * cy_ + dz * sy_) * S, 104 - (dx * sy_ + dz * cy_) * S]; };
+  x.clearRect(0, 0, 208, 208); x.save(); x.beginPath(); x.arc(104, 104, 102, 0, 7); x.clip();
+  x.fillStyle = 'rgba(210,214,218,.82)';
+  for (const r of ROOMS) { x.beginPath(); [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]].forEach((p, i) => { const q = tr(p[0], p[1]); i ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1]); }); x.fill(); }
+  if (markTarget) { let [mx, my] = tr(markTarget.position.x, markTarget.position.z); const dx = mx - 104, dy = my - 104, d = Math.hypot(dx, dy); if (d > 94) { mx = 104 + dx / d * 94; my = 104 + dy / d * 94; }
+    x.fillStyle = '#ffc928'; x.beginPath(); x.arc(mx, my, 7, 0, 7); x.fill(); x.strokeStyle = '#000'; x.lineWidth = 2; x.stroke(); }
+  for (const e of enemies) if (hittable(e)) { const [ex, ey] = tr(e.g.position.x, e.g.position.z); x.fillStyle = '#e5483f'; x.beginPath(); x.arc(ex, ey, 5, 0, 7); x.fill(); }
+  x.translate(104, 104); x.rotate(yaw - P.face); x.fillStyle = '#fff'; x.strokeStyle = '#222'; x.lineWidth = 2;
+  x.beginPath(); x.moveTo(0, -11); x.lineTo(8, 8); x.lineTo(0, 4); x.lineTo(-8, 8); x.closePath(); x.fill(); x.stroke();
+  x.restore();
+}
+function updateHUD() {
+  for (const c of chars) {
+    const t = c.tag; if (!t) continue;
+    let show = false;
+    if (c.visible && started && (c.name || c.sayT > 0)) {
+      wpos(c.b.head, _v1); _v1.y += 0.34 * c.s;
+      if (_v1.distanceTo(camera.position) < 13) {
+        const s = toScreen(_v1);
+        if (s.ok && s.x > -60 && s.x < W + 60) { show = true; t.el.style.transform = `translate(${clamp(s.x, 70, W - 70)}px,${Math.max(s.y, 78)}px) translate(-50%,-100%)`; }
+      }
+    }
+    if (show !== t.shown) { t.shown = show; t.el.style.display = show ? 'flex' : 'none'; }
+    if (!show) continue;
+    const hp = c.maxHp && c.active && !c.ko;
+    t.hp.style.display = hp ? 'block' : 'none'; if (hp) t.fill.style.width = clamp(c.hp / c.maxHp * 100, 0, 100) + '%';
+    t.ex.style.display = c.state === 'windup' ? 'block' : 'none';
+    t.name.style.display = c.ko && c.state !== 'bed' && c.state !== 'rest' ? 'none' : '';
+    if (c.sayT <= 0 && t.say.textContent) t.say.textContent = '';
+  }
+  if (P.sayT <= 0 && subEl.innerHTML) subEl.innerHTML = '';
+  warnEl.style.display = attacker && attacker.state === 'windup' ? 'block' : 'none';
+  const gold = P.combo >= 10;
+  bPunch.classList.toggle('gold', gold); bPunch.classList.toggle('charge', P.charging && P.heldT >= 0.4); bPunchT.textContent = gold ? '寸劲' : '出拳';
+  const nearExt = extAvailable && !holding && P.g.position.distanceTo(EXT_POS) < 1.8;
+  bUse.classList.toggle('dim', !(nearExt || holding)); bUseT.textContent = holding ? '使用' : '拿起';
+  bGrab.classList.toggle('dim', !nearestEnemy(1.9)); bParry.classList.toggle('dim', !nearestEnemy(3.2));
+  hpFill.style.width = P.hp + '%';
+  drawMini();
+}
+
+/* ============ 每帧 ============ */
+function updateExtras(dt) {
+  for (const c of walkers) {
+    const p = c.g.position; p.x += c.dir * 0.85 * dt;
+    if (p.x > 24.6) c.dir = -1; if (p.x < 16.8) c.dir = 1;
+    c.face = lerpAngle(c.face, c.dir * Math.PI / 2, 1 - Math.exp(-4 * dt)); animate(c, dt);
+  }
+  if (senior.visible) {
+    senior.t += dt;
+    if (senior.stretch) { const k = Math.min(senior.t / 0.6, 1), sh = senior.sh; setIK(senior.ikL, 0.22, sh + 0.55 * k, 0.02, k); setIK(senior.ikR, -0.22, sh + 0.55 * k, 0.02, k); senior.lean = 0.14 * k; }
+    if (alarmOn) { senior.ikL.tw = senior.ikR.tw = 0; senior.lean = 0; senior.face = lerpAngle(senior.face, Math.PI / 2, 0.1); }
+    animate(senior, dt);
   }
   for (const c of crowd) {
     const cp = c.g.position, dx = P.g.position.x - cp.x, dz = P.g.position.z - cp.z, d = Math.hypot(dx, dz) || 1;
-    c.walk += dt * 16;
-    if (d > c.stop) { moveBody(cp, dx / d * c.speed * dt, dz / d * c.speed * dt, 0.3); }
-    c.g.rotation.y = Math.atan2(dx, dz);
-    const sw = Math.sin(c.walk) * 0.9; c.legL.rotation.x = sw; c.legR.rotation.x = -sw;
-    c.armL.rotation.x = -2.6 + Math.sin(c.walk) * 0.4; c.armR.rotation.x = -2.6 - Math.sin(c.walk) * 0.4;
-    c.b.position.y = -CEN + Math.abs(Math.sin(c.walk)) * 0.12;
+    if (d > c.stop) { moveBody(cp, dx / d * c.speed * dt, dz / d * c.speed * dt, 0.25); c.moveAmt = 2; } else c.moveAmt = 0;
+    c.face = Math.atan2(dx, dz); setIK(c.ikR, -0.15, c.sh + 0.3 + Math.sin(time * 14 + c.stop * 9) * 0.08, 0.3, 1, 0.3); animate(c, dt);
   }
+  for (const b of blinkers) b.visible = alarmOn ? (time * 6 % 1) < 0.5 : (time * 2.2 % 1) < 0.6;
+  if (alarmOn) { const k = (Math.sin(time * 14) + 1) / 2; for (const l of lamps) l.material.emissiveIntensity = k * 4; hemi.color.setRGB(1, 1 - k * 0.45, 1 - k * 0.45); }
 }
 const waiters = [];
 const until = fn => new Promise(r => waiters.push({ fn, r }));
 const wait = s => { const t = time + s; return until(() => time >= t); };
-
 function update(dt) {
   time += dt;
   updatePlayer(dt);
   for (const e of enemies) updateEnemy(e, dt);
   updateExtras(dt);
-  for (const p of people) if (p.bubbleT > 0) p.bubbleT -= dt;
+  for (const c of chars) if (c.sayT > 0) c.sayT -= dt;
   for (const p of parts) {
     if (p.life <= 0) continue;
-    p.life -= dt; if (p.life <= 0) { p.m.visible = false; continue; }
-    p.v.y += p.g * dt; p.v.multiplyScalar(1 - Math.min(2.5 * dt, 1)); p.m.position.addScaledVector(p.v, dt);
-    const k = 1 - p.life / p.max; p.m.scale.setScalar((p.s0 + (p.s1 - p.s0) * k) * (k > 0.7 ? (1 - k) / 0.3 : 1) + 0.001);
+    p.life -= dt; if (p.life <= 0) { p.s.visible = false; continue; }
+    p.v.y += p.g * dt; p.v.multiplyScalar(1 - Math.min(2.8 * dt, 1)); p.s.position.addScaledVector(p.v, dt);
+    const k = 1 - p.life / p.max; p.s.scale.setScalar(p.s0 + (p.s1 - p.s0) * Math.sqrt(k)); p.s.material.opacity = p.a * (1 - k) * Math.min(k * 8, 1);
   }
   for (let i = debris.length - 1; i >= 0; i--) {
-    const d = debris[i]; d.t += dt; d.v.y -= 18 * dt; d.m.position.addScaledVector(d.v, dt);
-    d.m.rotation.x += 14 * dt; d.m.rotation.z += 9 * dt;
-    if (d.m.position.y < 0.05 && d.v.y < 0) { d.m.position.y = 0.03; d.m.rotation.set(Math.PI / 2, 0, 0.5); debris.splice(i, 1); }
+    const d = debris[i]; d.t += dt; d.v.y -= 12 * dt; d.m.position.addScaledVector(d.v, dt); d.m.rotation.x += 12 * dt; d.m.rotation.z += 8 * dt;
+    if (d.m.position.y < 0.02 && d.v.y < 0) { d.m.position.y = 0.012; d.m.rotation.set(Math.PI / 2, 0, 0.5); debris.splice(i, 1); sfx.clatter(); }
   }
-  for (const b of blinkers) b.visible = (time * 2.5 % 1) < 0.6;
-  // 按钮状态
-  const nearExt = extAvailable && !holding && P.g.position.distanceTo(EXT_POS) < 1.7;
-  bUse.classList.toggle('dim', !(nearExt || holding));
-  bUseT.textContent = holding ? '使用' : '拿起';
-  bGrab.classList.toggle('dim', !nearestEnemy(2.3));
-  // 目标箭头
+  if (e2 && cig.visible && e2.state === 'idle' && Math.random() < dt * 4) { wpos(e2.b.rHand, _v1); puff(0xd8d8d8, _v1.x, _v1.y + 0.08, _v1.z, rand(-0.05, 0.05), 0.35, rand(-0.05, 0.05), 1.6, 0.04, 0.3, 0.3); }
   marker.visible = !!markTarget && started;
-  if (markTarget) { marker.position.copy(markTarget.position); marker.position.y = markH + Math.sin(time * 5) * 0.15; marker.rotation.y = time * 3; }
-  if (alarmOn) { const k = (Math.sin(time * 14) + 1) / 2; hemi.color.setRGB(1, 1 - k * 0.6, 1 - k * 0.6); }
+  if (markTarget) { marker.position.set(markTarget.position.x, markH + Math.sin(time * 4) * 0.06, markTarget.position.z); marker.rotation.y = time * 2.5; }
   for (let i = waiters.length - 1; i >= 0; i--) if (waiters[i].fn()) { waiters[i].r(); waiters.splice(i, 1); }
 }
-const camT = new V3(P.g.position.x, 1.3, P.g.position.z);
-function updateCamera(dt) {
-  if (forceYaw !== null) yaw = lerpAngle(yaw, forceYaw, 1 - Math.exp(-3 * dt));
-  if (started) camExtra *= Math.exp(-2.2 * dt);
-  const pp = P.g.position;
-  camT.x += (pp.x - camT.x) * (1 - Math.exp(-10 * dt)); camT.z += (pp.z - camT.z) * (1 - Math.exp(-10 * dt));
-  const d = 5.4 + camExtra, pt = pitch + camExtra * 0.05;
-  const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -fz, rz = fx, cp = Math.cos(pt);
-  shake *= Math.exp(-9 * dt);
-  const sx = (Math.random() - 0.5) * shake, sy = (Math.random() - 0.5) * shake;
-  camera.position.set(camT.x - fx * cp * d + rx * (0.55 + sx), camT.y + Math.sin(pt) * d + sy, camT.z - fz * cp * d + rz * (0.55 + sx));
-  camera.lookAt(camT.x + rx * (0.55 + sx), camT.y + 0.25 + sy, camT.z + rz * (0.55 + sx));
-  sun.position.set(camT.x + 4, 12, camT.z + 6); sun.target.position.set(camT.x, 0, camT.z);
+let last = performance.now(), turbo = 0;
+function step(rdt) {
+  if (frozen) return;
+  if (hitstop > 0) { hitstop -= rdt; return; }
+  let dt = rdt; if (slowT > 0) { slowT -= rdt; dt *= slowK; }
+  update(dt);
 }
-function updateBubbles() {
-  for (const p of people) {
-    const el = p.bubble;
-    if (p.bubbleT > 0 && p.g.visible) {
-      const lying = p.state === 'down' || p.state === 'bed' || p.state === 'fade';
-      const s = toScreen(p.g.position.x, p.g.position.y + (lying ? 1.1 : p.h), p.g.position.z);
-      if (s.ok) {
-        el.style.display = 'block';
-        el.style.transform = `translate(${clamp(s.x, 90, W - 90)}px,${Math.max(s.y, 60)}px) translate(-50%,-100%)`;
-        continue;
-      }
-    }
-    if (el.style.display !== 'none') el.style.display = 'none';
-  }
-}
-let last = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
-  const dt = Math.min((now - last) / 1000, 0.05); last = now;
-  if (!frozen) { if (hitstop > 0) hitstop -= dt; else update(dt); }
-  updateCamera(frozen ? 0 : dt);
+  const rdt = Math.min((now - last) / 1000, 0.05); last = now;
+  if (turbo) for (let i = 0; i < turbo; i++) { step(1 / 30); updateCamera(1 / 30); } else { step(rdt); updateCamera(frozen ? 0 : rdt); }
   renderer.render(scene, camera);
-  updateBubbles();
+  updateHUD();
 }
 
 /* ============ 剧情 ============ */
-async function talk(e, lines, abort = () => false, dur = 2.7) {
-  for (const l of lines) {
-    if (abort()) return;
-    say(e, l, dur);
-    const t = time + dur; await until(() => time >= t || abort());
-  }
-}
+async function talk(c, lines, dur = 2.7) { for (const l of lines) { say(c, l, dur); await wait(dur + 0.15); } }
 async function story() {
   await until(() => started);
   // —— 任务 1 · 护士站
-  setHint('👉 用摇杆在医院里走走，去护士站看看'); setMark(e1.g);
-  await until(() => dist(P, e1) < 4.6);
-  e1.active = true; const ko1 = () => e1.ko;
-  setHint('👂 有位家属找「前台」……');
-  await talk(e1, e1.lines, ko1);
-  if (!e1.ko) { say(P, '……这里是医院，不是酒店。', 2.2); const t = time + 2.2; await until(() => time >= t || e1.ko); }
-  if (!e1.ko) { e1.chatter = true; e1.lineI = 1; setHint('👊 走到他面前，连按【出拳】打 3 下'); }
-  await until(ko1);
-  setHint('✨ 安静了'); await wait(1.3);
-  say(P, '退房请往这边走～', 2.4); await wait(2.6);
+  setHint('去护士站：有家属在找「前台」'); setMark(e1.g, e1.headH + 0.55);
+  await until(() => dist(P, e1) < 3.6);
+  for (const e of [e1, m1, m2]) { e.lookAtP = true; setShadow(e, true); }
+  setHint('');
+  await talk(e1, ['喂，前台！明天几点退房？', '再拿两双拖鞋、一套新床单。', '什么态度？五星级酒店都比你们强！我要投诉你，扣你五百！']);
+  say(P, '这里是医院，不是酒店。', 2.3); await wait(2.4);
+  engage(m1, '你怎么跟我姐说话的！');
+  setHint('👊 连点或按住【出拳】：日字冲拳 → 连环冲拳');
+  await until(() => m1.ko);
+  engage(m2, '还敢动手？！'); m2.atkCd = 0.7;
+  setHint('🖐 他头顶出现「!」时按【拍手】格挡，反击伤害翻倍');
+  await until(() => m2.ko || P.parries > 0);
+  if (!m2.ko) { setHint('破绽！趁现在连环冲拳（伤害 ×2）'); await until(() => m2.ko); }
+  engage(e1, '反了你了！我要投诉！'); e1.atkCd = 1.5;
+  setHint('连击满 10 → 按钮变金 → 按住【寸劲】0.4 秒再松开');
+  await until(() => e1.ko || e1.hp <= e1.maxHp * 0.6);
+  if (!e1.ko) { setHint('就是现在！连击满 10 后按住【寸劲】松开，送他去候诊椅'); await until(() => e1.ko); }
+  setMark(null); setHint(''); await wait(1.4);
+  say(P, '退房请往这边走～', 2.5); await wait(2.8);
 
   // —— 任务 2 · 走廊
-  setHint('👉 去走廊看看，好像有人在直播'); setMark(e2.g);
-  await until(() => dist(P, e2) < 5);
-  e2.active = true; setHint('👂 禁烟牌下面有人在抽烟直播……');
-  await talk(e2, e2.lines);
-  e2.chatter = true; extAvailable = true; setMark(ext, 1.4);
-  setHint('🧯 去墙边拿起灭火器（【拿起】）');
-  await until(() => holding);
-  setMark(e2.g); setHint('🧯 按住【使用】对他喷！');
-  await until(() => e2.ko);
-  setHint('✨ 空气清新了'); await wait(1.2);
-  dropExt(); say(P, '烟雾报警解除。', 2.4); await wait(2.6);
+  setHint('去走廊：禁烟牌下有人边抽烟边直播'); setMark(e2.g, e2.headH + 0.55);
+  await until(() => dist(P, e2) < 4.5);
+  e2.lookAtP = true; setShadow(e2, true); setHint('');
+  await talk(e2, ['家人们看看！这护士凶得很！', '抽根烟怎么了？医院管得着吗？']);
+  extAvailable = true; e2.sprayable = true; setMark(ext, 1.0);
+  setHint('🧯 去对面墙边【拿起】灭火器');
+  await until(() => holding || e2.ko);
+  setMark(e2.g, e2.headH + 0.55); setHint('🧯 按住【使用】对准他喷');
+  await until(() => !e2.sprayable);
+  setHint('手机飞了！他要冲过来 —— 冲拳 + 拍手');
+  await until(() => e2.state === 'fight' || e2.ko);
+  if (!e2.ko) { engage(e2); await until(() => e2.ko); }
+  if (holding) dropExt(); extAvailable = false;
+  setMark(null); setHint(''); await wait(1.3);
+  say(P, '烟雾报警解除。', 2.4); await wait(2.7);
 
   // —— 任务 3 · 病房
-  setHint('👉 去病房看看，铃又响了'); setMark(e3.g, 3.0);
-  await until(() => P.g.position.x > 11);
-  e3.active = true; e3.chatter = true; e3.lineI = -1; e3.pushCd = 2.5;
-  setHint('👂 大哥凌晨按铃 20 次，只为抢靠窗床位……');
-  await wait(5.4);
-  if (!e3.ko) setHint('🤼 靠近他，按【抓/摔】来个过肩摔！');
-  await until(() => e3.ko);
-  setMark(null); setHint('✨ 床位安排好了'); await wait(1.4);
-  say(P, '靠窗床位，给您安排上了。', 2.6); await wait(2.8);
+  setHint('去病房 1–3：呼叫铃又响了'); setMark(e3.g, e3.headH + 0.55);
+  await until(() => P.g.position.z > 2.7 && P.g.position.x > 12.5);
+  setShadow(e3, true); setHint('');
+  say(e3, '我按了二十次铃！我要靠窗那张床！', 2.7); await wait(2.2);
+  say(grandpa, '哎哟……别拽我……', 2.4); await wait(1.0);
+  say(e3, '风水不好我不住，你让那个大爷换！', 2.7); await wait(2.6);
+  engage(e3, '你来得正好，让他换！'); e3.atkCd = 1.0;
+  setHint('冲拳 + 拍手消耗他，再用【抓/摔】');
+  await until(() => e3.ko || e3.hp <= e3.maxHp * 0.4);
+  if (!e3.ko) { setHint('🤼 就是现在！【抓/摔】过肩摔 —— 摔到中间那张空床上'); await until(() => e3.ko); }
+  setMark(null); setHint(''); await wait(1.8);
+  say(P, '床位给您安排上了，靠窗的大爷别动～', 2.8); await wait(1.6);
+  say(grandpa, '谢谢护士……', 2.2); await wait(1.6);
 
-  // —— 结尾彩蛋
-  senior.g.visible = true; setMark(senior.g); setHint('👉 回护士站看看');
-  await until(() => dist(P, senior) < 4.6);
-  setMark(null); setHint('😌 师姐伸了个懒腰……');
+  // —— 结尾
+  senior.g.visible = true; senior.visible = true; senior.t = 0; setMark(senior.g, senior.headH + 0.55); setHint('回护士站看看');
+  await until(() => dist(P, senior) < 4.2);
+  setMark(null); setHint('');
   senior.stretch = true; senior.t = 0; say(senior, '今天真清静啊～', 2.6);
-  await wait(2.6);
-  alarmOn = true; $('alarm').classList.add('on'); sfx.alarm(); sfx.ding(); setHint('🚨 呼叫铃：全！部！响！了！');
-  forceYaw = Math.PI / 2; addShake(0.4);
-  const cols = [0xf2a03d, 0x8a63d2, 0x3f9d5a, 0xe86a6a, 0x4aa3df, 0xd9b44a, 0x7bc8a4, 0xc77dd6, 0x8892a0, 0xff8c5a];
+  await wait(2.7);
+  senior.stretch = false; alarmOn = true; $('alarm').classList.add('on'); sfx.alarm(); sfx.ding(); setHint('呼叫铃：全 部 响 了');
+  forceYaw = Math.PI / 2; pitch = 0.12; addShake(0.3); P.face = Math.PI / 2;
+  const cols = [0x8a6f5a, 0x4d5f55, 0x39466a, 0x7b4f43, 0x6a7480, 0x556b4f, 0x4f7fb5];
   const yells = ['护士！！', '我先按的铃！', '换床！', '拖鞋呢？'];
-  for (let i = 0; i < 10; i++) {
-    const c = makePerson({ shirt: cols[i], pants: 0x4a5568, angry: true, bald: i % 3 === 0, scale: rand(0.95, 1.15) });
-    c.g.position.set(3 + i * 0.75, 0, rand(-1.5, 1.5)); c.speed = rand(5.5, 7); c.stop = 1.4 + i * 0.22; c.walk = rand(0, 6);
+  for (let i = 0; i < 7; i++) {
+    const c = makeChar('x', { shirt: cols[i], pants: i === 6 ? 0x4f7fb5 : 0x2b2f38, stripe: i === 6, height: rand(1.62, 1.8), bald: i % 3 === 0, angry: true, tag: i < 4 });
+    c.g.position.set(5 + i * 1.1, 0, rand(-1.4, 1.4)); c.speed = rand(4.2, 5.2); c.stop = 1.3 + i * 0.3; c.face = -Math.PI / 2;
     crowd.push(c); if (i < 4) say(c, yells[i], 9);
   }
-  await wait(0.9);
+  await wait(1.5);
   say(P, '谁让你说的！！', 9);
-  await wait(1.3);
-  frozen = true;   // 画面定格
+  await wait(1.5);
+  frozen = true;                                                  // 定格
   $('fade').classList.add('on');
-  setTimeout(() => { $('end').classList.add('on'); hintEl.textContent = ''; ui.style.display = 'none'; $('alarm').classList.remove('on'); }, 1300);
+  setTimeout(() => { $('end').classList.add('on'); hintEl.textContent = ''; ui.style.display = 'none'; subEl.innerHTML = ''; $('alarm').classList.remove('on'); }, 1300);
 }
 
 /* ============ 启动 ============ */
@@ -799,6 +1436,18 @@ intro.addEventListener('pointerdown', e => {
   started = true; intro.classList.add('off');
 });
 $('again').addEventListener('pointerdown', () => location.reload());
-window.__dbg = { P, e1, e2, e3, tp: (x, z) => P.g.position.set(x, 0, z) };
-story();
-requestAnimationFrame(frame);
+(async function boot() {
+  try {
+    const [mg, xg] = await Promise.all([loadGLB('Michelle.glb'), loadGLB('Soldier.glb')]);
+    TPL.x = prepTemplate(xg); TPL.m = prepTemplate(mg);
+    TPL.m.clips = retarget(TPL.x, TPL.m, ['idle', 'walk', 'run']);
+    buildWorld(); buildCast();
+    camHead.set(P.g.position.x, 1.42, P.g.position.z);
+    renderer.compile(scene, camera);
+    $('load').style.display = 'none'; intro.classList.add('show');
+    window.__dbg = { THREE, scene, camera, P, enemies, chars, joy, keys, punchDown, punchUp, doParry, doGrab, useDown, useUp: () => { useHeld = false; },
+      get s() { return { time, started, frozen, holding, extAvailable, attacker: attacker && attacker.state, yaw, hint: hintEl.textContent, ended: $('end').classList.contains('on'), mark: markTarget && [markTarget.position.x, markTarget.position.z] }; },
+      set turbo(v) { turbo = v; }, setCam: (y, p) => { yaw = y; pitch = p; lastLook = time + 999; }, tp: (x, z) => { P.g.position.set(x, 0, z); camHead.set(x, 1.42, z); }, EXT_POS, cine: (a,b,c,d,e,f,t=99)=>{cine.pos.set(a,b,c);cine.look.set(d,e,f);cine.t=t;} };
+    story(); requestAnimationFrame(frame);
+  } catch (err) { $('loadT').textContent = '加载失败：' + err.message; console.error(err); }
+})();
