@@ -20,7 +20,7 @@ const MOBILE = matchMedia('(pointer:coarse)').matches;
 
 let W = 1, H = 1, rot = false;
 const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));                 // v4.3：手机也放开到 2
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, matchMedia('(pointer:coarse)').matches ? 1.5 : 2));   // v6.0.1：手机降到 1.5，省显存                 // v4.3：手机也放开到 2
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.NoToneMapping;                                        // v5：卡通渲染不压色，粉彩色才干净
@@ -48,7 +48,7 @@ const hemi = new THREE.HemisphereLight(0xfff6ea, 0xe9d6d2, 1.7);        // v6：
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffe9cc, 1.42);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);                                                // v4.3：护士身上的阴影要细，统一 2048
+sun.shadow.mapSize.set(matchMedia('(pointer:coarse)').matches ? 1024 : 2048, matchMedia('(pointer:coarse)').matches ? 1024 : 2048);                                                // v4.3：护士身上的阴影要细，统一 2048
 Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 1, far: 20 });
 sun.shadow.bias = -0.0015; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
@@ -1809,13 +1809,20 @@ intro.addEventListener('pointerdown', e => {
   started = true; intro.classList.add('off');
 });
 $('again').addEventListener('pointerdown', () => location.reload());
+window.addEventListener('error', e => { const el = $('loadT'); if (el && $('load').style.display !== 'none') el.textContent = '出错了：' + (e.message || e); });
+window.addEventListener('unhandledrejection', e => { const el = $('loadT'); if (el && $('load').style.display !== 'none') el.textContent = '出错了：' + (e.reason && e.reason.message || e.reason); });
+renderer.domElement.addEventListener('webglcontextlost', () => { const el = $('loadT'); if (el) el.textContent = '手机显存不够，画面被系统关掉了，请关掉其他 App 后重开'; $('load').style.display = ''; });
 (async function boot() {
   try {
     const [ag, meta, ...gs] = await Promise.all([loadGLB('anims.glb'), fetch('./assets/chars/anims.json').then(r => r.json()), ...CHAR_FILES.map(f => loadGLB((CHAR_GLB[f] || f) + '.glb'))]);
     ANIM = { meta, clips: ag.animations, hip: meta._hip };
+    const stage = async t => { $('loadT').textContent = t; await new Promise(r => setTimeout(r, 30)); };
+    await stage('正在准备人物…');
     CHAR_FILES.forEach((f, i) => { TPL[f] = prepTemplate(gs[i]); });
+    await stage('正在布置医院…');
     buildWorld(); buildDummy(); buildCast();
     camHead.set(P.g.position.x, 1.42, P.g.position.z);
+    await stage('正在准备画面…');
     renderer.compile(scene, camera);
     $('load').style.display = 'none'; intro.classList.add('show');
     window.__dbg = { THREE, ANIM, playOne, animate, scene, camera, P, enemies, chars, joy, keys, punchDown, punchUp, doDodge, doFlurry, doGrab, doKick, kickDown, kickUp, CD, resetCd: () => { for (const k in CD) CD[k] = 0; }, dummy, DUMMY, COL, freeAt, useDown, useUp: () => { useHeld = false; },
