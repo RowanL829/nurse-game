@@ -116,8 +116,8 @@ manager.onProgress = (_u, n, total) => {
   $('loadT').textContent = `正在进入医院… ${p}%`; $('loadB').style.width = p + '%';
 };
 const texLoader = new THREE.TextureLoader(manager);
-function loadTex(file, srgb, dir = 'tex') {
-  const t = texLoader.load(`./assets/${dir}/` + file);
+function loadTex(file, srgb, dir = 'tex', onLoad) {
+  const t = texLoader.load(`./assets/${dir}/` + file, onLoad, undefined, () => {});
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   return t;
@@ -166,6 +166,13 @@ M.ceiling.map = canvasTex(128, 128, (x, w, h) => {
   x.strokeStyle = '#b9bdbd'; x.lineWidth = 3; x.strokeRect(0, 0, w, h);
 });
 M.ceiling.map.wrapS = M.ceiling.map.wrapT = THREE.RepeatWrapping;
+// v3.1：GPT 贴图，存在就用（加载失败保留上面的程序化兜底）
+loadTex('ceiling.jpg', true, 'gen', t => { t.repeat.set(0.25, 0.25); M.ceiling.map = t; M.ceiling.color.set(0xe6e8e8); M.ceiling.needsUpdate = true; });   // 一张图 4×4 块矿棉板，每块 0.6 m
+loadTex('curtain.jpg', true, 'gen', t => { M.curtain.map = t; M.curtain.color.set(0xeef6f3); M.curtain.needsUpdate = true; });
+M.curtain.side = THREE.DoubleSide;
+const CLOTH = { uPajOk: { value: 0 }, uPlaidOk: { value: 0 } };                                  // 病号服 / 格子衫：所有角色共用
+CLOTH.uPajama = { value: loadTex('pajama.jpg', true, 'gen', () => { CLOTH.uPajOk.value = 1; }) };
+CLOTH.uPlaid = { value: loadTex('plaid.jpg', true, 'gen', () => { CLOTH.uPlaidOk.value = 1; }) };
 M.glow.map = canvasTex(64, 64, (x, w, h) => {
   const g = x.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
   g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(1, 'rgba(255,255,255,0)');
@@ -175,6 +182,7 @@ M.glow.map = canvasTex(64, 64, (x, w, h) => {
 const batches = new Map(), COL = [], camBlock = [];
 let FR = null;                                   // 当前局部坐标系（家具组）
 function addGeo(mat, geo) {
+  if (!geo.index) geo.setIndex([...Array(geo.attributes.position.count).keys()]);   // 拉伸体无索引，合批前补上
   if (FR) geo.applyMatrix4(FR);
   if (!batches.has(mat)) batches.set(mat, []);
   batches.get(mat).push(geo);
@@ -185,7 +193,7 @@ function uvBox(geo, w, h, d, s) {
 }
 function bx(mat, w, h, d, x, y, z, ry = 0) {
   const g = new THREE.BoxGeometry(w, h, d);
-  if (mat === M.plaster) uvBox(g, w, h, d, 2.4); else if (mat === M.wood) uvBox(g, w, h, d, 1.2);
+  if (mat === M.plaster) uvBox(g, w, h, d, 2.4); else if (mat === M.wood) uvBox(g, w, h, d, 1.2); else if (mat === M.curtain) uvBox(g, w, h, d, 1);
   if (ry) g.rotateY(ry);
   g.translate(x, y, z); addGeo(mat, g);
 }
@@ -193,6 +201,21 @@ function cy(mat, r1, r2, h, x, y, z, rx = 0, rz = 0, seg = 12) {
   const g = new THREE.CylinderGeometry(r1, r2, h, seg);
   if (rx) g.rotateX(rx); if (rz) g.rotateZ(rz);
   g.translate(x, y, z); addGeo(mat, g);
+}
+function sp(mat, r, x, y, z, sx = 1, sy = 1, sz = 1) { const g = new THREE.SphereGeometry(r, 10, 8); g.scale(sx, sy, sz); g.translate(x, y, z); addGeo(mat, g); }
+function prism(mat, pts, w, x = 0) {             // pts：[z, y] 截面，沿 x 拉伸 w（做倒角台面）
+  const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(p => new THREE.Vector2(-p[0], p[1]))), { depth: w, bevelEnabled: false });
+  g.rotateY(Math.PI / 2); g.translate(x - w / 2, 0, 0); addGeo(mat, g);
+}
+function curtain(x0, z0, x1, z1, folds) {        // 隔帘：正弦褶皱的布面 + 挂钩
+  const len = Math.hypot(x1 - x0, z1 - z0), g = new THREE.PlaneGeometry(len, 1.9, folds * 8, 1), p = g.attributes.position, uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    const u = p.getX(i) / len + 0.5, top = p.getY(i) > 0;
+    p.setZ(i, Math.sin(u * folds * Math.PI * 2) * (top ? 0.03 : 0.055) + Math.sin(u * 7.3) * 0.012);
+    uv.setXY(i, u * len * 1.7, top ? 1.9 : 0);
+  }
+  g.computeVertexNormals(); g.rotateY(-Math.atan2(z1 - z0, x1 - x0)); g.translate((x0 + x1) / 2, 1.33, (z0 + z1) / 2); addGeo(M.curtain, g);
+  for (let k = 0; k <= folds; k++) { const t = k / folds; cy(M.metal, 0.005, 0.005, 0.04, lerp(x0, x1, t), 2.285, lerp(z0, z1, t), 0, 0, 6); }
 }
 function inFrame(x, z, ry, fn) { FR = new THREE.Matrix4().makeRotationY(ry).setPosition(x, 0, z); fn(); FR = null; }
 function solid(x1, z1, x2, z2) {
@@ -308,7 +331,12 @@ function buildWorld() {
     if (!open) {
       bx(M.doorLeaf, 0.94, 2.08, 0.05, x, 1.04, zFace + s * 0.005);
       bx(M.glass, 0.13, 0.75, 0.06, x + 0.26, 1.5, zFace + s * 0.008);
-      bx(M.metal, 0.035, 0.14, 0.07, x - 0.38, 1.02, zFace + s * 0.03);
+      const hx = x - 0.38, hz = zFace + s * 0.032;
+      bx(M.metal, 0.05, 0.21, 0.012, hx, 1.02, hz);                                                   // 面板
+      cy(M.metal, 0.011, 0.011, 0.055, hx, 1.06, hz + s * 0.028, Math.PI / 2);                        // 方轴
+      cy(M.metal, 0.011, 0.011, 0.13, hx + 0.055, 1.06, hz + s * 0.055, 0, Math.PI / 2); sp(M.metal, 0.011, hx + 0.12, 1.06, hz + s * 0.055); sp(M.metal, 0.012, hx, 1.06, hz + s * 0.055);   // 执手
+      cy(M.dark, 0.009, 0.009, 0.016, hx, 0.955, hz, Math.PI / 2);                                    // 锁芯
+      for (const y of [0.28, 1.04, 1.82]) cy(M.metal, 0.011, 0.011, 0.1, x + 0.475, y, zFace + s * 0.04, 0, 0, 8);   // 合页
       bx(M.metal, 0.3, 0.2, 0.012, x, 0.12, zFace + s * 0.032);
     }
     const cell = { '医生办公室': 'doctor', '治疗室': 'treat' }[label];
@@ -322,10 +350,22 @@ function buildWorld() {
   door(3.2, 2, -1, '开水间'); door(15, 2, -1, '病房 1–3', true); door(22.5, 2, -1, '病房 4–6');
   // 病房门洞稍宽：把门套对到门洞（1.4 m 宽门洞，门扇向内打开）
   bx(M.doorLeaf, 0.05, 2.08, 1.2, 14.36, 1.04, 2.9); bx(M.glass, 0.06, 0.75, 0.13, 14.36, 1.5, 3.2); solid(14.3, 2.3, 14.42, 3.5);
+  for (const sx of [-1, 1]) {                                                                         // v3.1：病房门两面的执手
+    bx(M.metal, 0.012, 0.21, 0.05, 14.36 + sx * 0.03, 1.02, 3.36); cy(M.metal, 0.011, 0.011, 0.05, 14.36 + sx * 0.055, 1.06, 3.36, 0, Math.PI / 2);
+    cy(M.metal, 0.011, 0.011, 0.13, 14.36 + sx * 0.08, 1.06, 3.3, Math.PI / 2); sp(M.metal, 0.012, 14.36 + sx * 0.08, 1.06, 3.36);
+  }
+  for (const y of [0.28, 1.04, 1.82]) cy(M.metal, 0.011, 0.011, 0.1, 14.36, y, 2.29, 0, 0, 8);
+  bx(M.metal, 0.012, 0.2, 0.9, 14.329, 0.13, 2.9);                                                    // 防撞踢板
+  cy(M.metal, 0.03, 0.034, 0.012, 14.25, 0.006, 3.38); cy(M.metal, 0.014, 0.014, 0.075, 14.25, 0.045, 3.38);                 // 门吸：地装底座 + 立柱
+  cy(M.metal, 0.021, 0.021, 0.05, 14.285, 0.075, 3.38, 0, Math.PI / 2); cy(M.dark, 0.022, 0.022, 0.012, 14.314, 0.075, 3.38, 0, Math.PI / 2);   // 磁吸头
+  cy(M.metal, 0.026, 0.026, 0.008, 14.331, 0.075, 3.38, 0, Math.PI / 2);                                                      // 门扇上的吸片
   bx(M.plaster, 0.18, 2.1, WT, 14.39, 1.05, 2.12); bx(M.plaster, 0.18, 2.1, WT, 15.61, 1.05, 2.12);
   solid(14.3, 2, 14.48, 2.24); solid(15.52, 2, 15.7, 2.24);
   // 走廊尽头双开门 + 安全出口
-  for (const dz of [-0.47, 0.47]) { bx(M.doorLeaf, 0.05, 2.1, 0.92, 26 - 0.01, 1.05, dz); bx(M.glass, 0.06, 0.6, 0.3, 26 - 0.015, 1.5, dz); }
+  for (const dz of [-0.47, 0.47]) { bx(M.doorLeaf, 0.05, 2.1, 0.92, 26 - 0.01, 1.05, dz); bx(M.glass, 0.06, 0.6, 0.3, 26 - 0.015, 1.5, dz);
+    const hz = dz - Math.sign(dz) * 0.36; cy(M.metal, 0.012, 0.012, 0.42, 25.9, 1.08, hz); for (const y of [0.9, 1.26]) cy(M.metal, 0.009, 0.009, 0.06, 25.93, y, hz, 0, Math.PI / 2);   // 竖拉手
+    bx(M.metal, 0.012, 0.22, 0.86, 25.958, 0.14, dz);
+    cy(M.metal, 0.03, 0.034, 0.012, 25.1, 0.006, dz * 2.02); cy(M.metal, 0.016, 0.016, 0.06, 25.1, 0.04, dz * 2.02); cy(M.dark, 0.02, 0.02, 0.014, 25.1, 0.076, dz * 2.02); }   // 地装门吸
   bx(M.wood, 0.1, 2.2, 0.1, 25.98, 1.1, -0.98); bx(M.wood, 0.1, 2.2, 0.1, 25.98, 1.1, 0.98); bx(M.wood, 0.1, 0.1, 2.06, 25.98, 2.2, 0);
   sign('exit', 0.66, 25.86, 2.45, 0, -Math.PI / 2, true);
   for (const [x, z, ry] of [[-0.6, -1.975, 0], [8.8, -1.975, 0], [20.5, 1.975, Math.PI], [-13.975, 1.5, Math.PI / 2], [13.2, -1.975, 0]]) {
@@ -352,9 +392,14 @@ function buildWorld() {
   for (let i = 0; i < 9; i++) {
     const [x, z, ry] = arcPt(-48 + i * 12);
     inFrame(x, z, ry, () => {
-      bx(M.dark, 0.66, 0.1, 0.5, 0, 0.05, 0.02); bx(M.white, 0.66, 0.95, 0.5, 0, 0.575, 0);
-      bx(M.wood, 0.665, 0.78, 0.03, 0, 0.56, -0.262); bx(M.white, 0.69, 0.05, 0.68, 0, 1.075, 0.02);
-      bx(M.white, 0.69, 0.04, 0.42, 0, 0.76, 0.44); bx(M.metal, 0.66, 0.02, 0.02, 0, 0.14, -0.27);
+      bx(M.dark, 0.66, 0.1, 0.44, 0, 0.05, 0.03); bx(M.white, 0.66, 0.95, 0.5, 0, 0.575, 0);          // 踢脚内收 4 cm
+      bx(M.wood, 0.665, 0.72, 0.03, 0, 0.6, -0.262);
+      bx(M.metal, 0.668, 0.1, 0.012, 0, 0.17, -0.262); bx(M.metal, 0.668, 0.012, 0.03, 0, 0.115, -0.25);   // 不锈钢踢脚板 + 收口
+      bx(M.dark, 0.668, 0.012, 0.012, 0, 0.228, -0.272); bx(M.teal, 0.668, 0.045, 0.014, 0, 0.99, -0.27);   // 阴影缝 + 青色腰线
+      bx(M.white, 0.67, 0.03, 0.56, 0, 1.035, 0.01);                                                      // 台面下托
+      { const c = 0.016, a = -0.33, b = 0.37, y0 = 1.05, y1 = 1.1;                                        // 台面：四条棱倒角
+        prism(M.white, [[a + c, y0], [b - c, y0], [b, y0 + c], [b, y1 - c], [b - c, y1], [a + c, y1], [a, y1 - c], [a, y0 + c]], 0.69); }
+      { const c = 0.01; prism(M.white, [[0.23, 0.74], [0.65 - c, 0.74], [0.65, 0.74 + c], [0.65, 0.78 - c], [0.65 - c, 0.78], [0.23, 0.78]], 0.69); }   // 内侧工作台也倒角
       solid(-0.36, -0.3, 0.36, 0.34);
     });
   }
@@ -408,9 +453,16 @@ function buildWorld() {
         const cx = -L / 2 + 0.28 + i * 0.56;
         bx(M.seat, 0.5, 0.05, 0.46, cx, 0.44, 0.02); bx(M.seat, 0.5, 0.4, 0.045, cx, 0.74, -0.22);
         bx(M.metal, 0.04, 0.3, 0.03, cx, 0.52, -0.235);
+        cy(M.seat, 0.026, 0.026, 0.5, cx, 0.439, 0.25, 0, Math.PI / 2, 10); cy(M.seat, 0.024, 0.024, 0.5, cx, 0.94, -0.222, 0, Math.PI / 2, 10);   // 座面前沿、靠背上沿卷边
       }
       bx(M.metal, L, 0.05, 0.07, 0, 0.39, 0);
-      for (const sx of [-L / 2 + 0.05, L / 2 - 0.05]) { bx(M.metal, 0.05, 0.38, 0.05, sx, 0.19, 0); bx(M.metal, 0.06, 0.03, 0.5, sx, 0.02, 0); bx(M.metal, 0.04, 0.03, 0.4, sx, 0.64, 0.02); bx(M.metal, 0.04, 0.2, 0.04, sx, 0.54, 0.2); }
+      cy(M.metal, 0.015, 0.015, L - 0.1, 0, 0.12, 0, 0, Math.PI / 2); cy(M.metal, 0.012, 0.012, L - 0.06, 0, 0.6, -0.25, 0, Math.PI / 2);          // 脚间横杆 + 靠背横杆
+      for (let i = 0; i <= n; i++) {                                                                       // 每个座位两侧的扶手：钢管 + 黑色软垫
+        const ax = clamp(-L / 2 + i * 0.56, -L / 2 + 0.03, L / 2 - 0.03);
+        cy(M.metal, 0.013, 0.013, 0.36, ax, 0.635, 0.04, Math.PI / 2); cy(M.metal, 0.013, 0.013, 0.22, ax, 0.525, 0.22); sp(M.metal, 0.013, ax, 0.635, 0.22);
+        bx(M.dark, 0.045, 0.02, 0.27, ax, 0.656, 0.03);
+      }
+      for (const sx of [-L / 2 + 0.05, L / 2 - 0.05]) { bx(M.metal, 0.05, 0.38, 0.05, sx, 0.19, 0); bx(M.metal, 0.06, 0.03, 0.5, sx, 0.02, 0); for (const sz of [-0.24, 0.24]) bx(M.dark, 0.07, 0.036, 0.05, sx, 0.018, sz); }
       solid(-L / 2, -0.28, L / 2, 0.27);
     });
   }
@@ -451,13 +503,37 @@ function buildWorld() {
   BED.z.forEach((z, i) => {
     const x = BED.x;
     bx(M.metal, 1.98, 0.07, 0.9, x, 0.41, z); bx(M.sheet, 1.94, 0.15, 0.9, x, 0.52, z);
-    bx(M.paper, 0.36, 0.1, 0.56, x + 0.74, 0.64, z);
-    if (i !== 1) bx(M.blanket, 1.25, 0.07, 0.93, x - 0.33, 0.625, z);
+    sp(M.paper, 0.3, x + 0.74, 0.645, z, 0.62, 0.2, 0.95);                        // 枕头
+    bx(M.sheet, 1.96, 0.02, 0.92, x, 0.455, z);                                   // 床垫包边
+    if (i !== 1) { bx(M.blanket, 1.25, 0.07, 0.93, x - 0.33, 0.625, z); bx(M.sheet, 0.16, 0.076, 0.935, x + 0.33, 0.627, z); }   // 被头翻出白边
     else bx(M.blanket, 0.4, 0.12, 0.9, x - 0.76, 0.65, z);                       // 中间空床：被子叠在床尾
-    bx(M.cream, 0.05, 0.62, 0.96, x + 1.0, 0.72, z); bx(M.cream, 0.05, 0.42, 0.96, x - 1.0, 0.6, z);
-    for (const sx of [-0.9, 0.9]) for (const sz of [-0.4, 0.4]) { cy(M.metal, 0.02, 0.02, 0.36, x + sx, 0.2, z + sz); cy(M.dark, 0.05, 0.05, 0.04, x + sx, 0.05, z + sz, Math.PI / 2); }
-    for (const sz of [-0.47, 0.47]) { bx(M.metal, 0.8, 0.02, 0.02, x + 0.35, 0.86, z + sz); bx(M.metal, 0.8, 0.02, 0.02, x + 0.35, 0.72, z + sz); for (const k of [0, 0.4, 0.8]) bx(M.metal, 0.02, 0.3, 0.02, x - 0.05 + k, 0.72, z + sz); }
-    for (const dz of [-0.2, 0.2]) { cy(M.metal, 0.012, 0.012, 0.16, x - 1.08, 0.36, z + dz, 0, Math.PI / 2); bx(M.dark, 0.02, 0.09, 0.03, x - 1.16, 0.33, z + dz); }   // 摇杆
+    for (const [px, top, o] of [[x + 1.0, 1.03, 1], [x - 1.0, 0.81, -1]]) {       // 床头 / 床尾板：钢管框 + 板芯 + 木纹压条
+      for (const sz of [-0.46, 0.46]) { cy(M.metal, 0.018, 0.018, top - 0.3, px, (top + 0.3) / 2, z + sz); sp(M.metal, 0.018, px, top, z + sz); }
+      cy(M.metal, 0.018, 0.018, 0.92, px, top, z, Math.PI / 2);
+      bx(M.cream, 0.03, top - 0.46, 0.88, px, top / 2 + 0.2, z); bx(M.wood, 0.036, 0.07, 0.88, px, top - 0.14, z);
+      bx(M.rail, 0.034, 0.012, 0.88, px, top - 0.2, z);
+      bx(M.dark, 0.05, 0.04, 0.05, px + o * 0.005, 0.44, z - 0.46); bx(M.dark, 0.05, 0.04, 0.05, px + o * 0.005, 0.44, z + 0.46);   // 插接座
+    }
+    bx(M.folder, 0.012, 0.3, 0.22, x - 1.028, 0.6, z + 0.2); bx(M.paper, 0.004, 0.26, 0.19, x - 1.036, 0.595, z + 0.2); bx(M.metal, 0.012, 0.03, 0.1, x - 1.038, 0.73, z + 0.2);   // 床尾病历夹
+    for (const sz of [-0.4, 0.4]) bx(M.metal, 1.84, 0.03, 0.03, x, 0.3, z + sz);  // 床架纵梁 / 横撑
+    for (const sx of [-0.9, 0, 0.9]) bx(M.metal, 0.03, 0.03, 0.8, x + sx, 0.3, z);
+    for (const sx of [-0.9, 0.9]) for (const sz of [-0.4, 0.4]) {                 // 万向脚轮：立柱 + 轮叉 + 轮 + 轮毂 + 刹车片
+      const wx = x + sx, wz = z + sz;
+      cy(M.metal, 0.02, 0.02, 0.26, wx, 0.27, wz); cy(M.metal, 0.03, 0.03, 0.02, wx, 0.135, wz);
+      for (const d of [-0.026, 0.026]) bx(M.metal, 0.05, 0.085, 0.006, wx - 0.012, 0.09, wz + d);
+      cy(M.dark, 0.056, 0.056, 0.036, wx - 0.02, 0.056, wz, Math.PI / 2, 0, 16); cy(M.metal, 0.022, 0.022, 0.05, wx - 0.02, 0.056, wz, Math.PI / 2, 0, 10);
+      bx(sz * sx > 0 ? M.red : M.green, 0.055, 0.01, 0.03, wx + 0.04, 0.128, wz);
+    }
+    for (const sz of [-0.47, 0.47]) {                                             // 床栏：圆管上下横杆 + 五根立杆 + 弯角 + 锁扣
+      for (const y of [0.9, 0.66]) { cy(M.metal, 0.012, 0.012, 0.8, x + 0.35, y, z + sz, 0, Math.PI / 2, 8); for (const ex of [-0.05, 0.75]) sp(M.metal, 0.012, x + ex, y, z + sz); }
+      for (let k = 0; k < 5; k++) cy(M.metal, k % 4 ? 0.007 : 0.012, k % 4 ? 0.007 : 0.012, 0.24, x - 0.05 + k * 0.2, 0.78, z + sz, 0, 0, 8);
+      for (const k of [0.1, 0.6]) cy(M.metal, 0.01, 0.01, 0.22, x + k, 0.55, z + sz, 0, 0, 8);
+      bx(M.dark, 0.06, 0.035, 0.03, x + 0.35, 0.645, z + sz); bx(M.red, 0.02, 0.012, 0.034, x + 0.35, 0.645, z + sz);
+    }
+    for (const dz of [-0.2, 0.2]) {                                               // 摇柄：座 + 轴 + 曲拐 + 黑色握把
+      bx(M.dark, 0.04, 0.06, 0.06, x - 0.99, 0.35, z + dz); cy(M.metal, 0.01, 0.01, 0.16, x - 1.08, 0.35, z + dz, 0, Math.PI / 2, 8);
+      bx(M.metal, 0.014, 0.1, 0.014, x - 1.16, 0.305, z + dz); cy(M.dark, 0.015, 0.015, 0.08, x - 1.2, 0.26, z + dz, 0, Math.PI / 2, 10);
+    }
     solid(x - 1.05, z - 0.48, x + 1.05, z + 0.48);
     bx(M.cream, 0.42, 0.72, 0.42, x + 0.8, 0.36, z + 0.78); bx(M.metal, 0.3, 0.02, 0.02, x + 0.58, 0.5, z + 0.78, Math.PI / 2); solid(x + 0.58, z + 0.56, x + 1.05, z + 1.0);
     cy(M.blueBox, 0.035, 0.035, 0.14, x + 0.78, 0.79, z + 0.8); cy(M.paper, 0.04, 0.03, 0.09, x + 0.9, 0.765, z + 0.68);
@@ -466,9 +542,9 @@ function buildWorld() {
   });
   for (const z of [4.82, 7.07]) {                                               // 青色隔帘 + 轨道
     bx(M.metal, 2.6, 0.03, 0.03, 18.2, 2.3, z); for (const x of [17.0, 19.3]) cy(M.metal, 0.008, 0.008, 0.5, x, 2.55, z);
-    for (let k = 0; k < 6; k++) bx(M.curtain, 0.09, 1.85, 0.07 + (k % 2) * 0.05, 19.38 - k * 0.085, 1.36, z);
+    curtain(19.44, z, 18.5, z, 8);
   }
-  bx(M.metal, 0.03, 0.03, 2.2, 16.9, 2.3, 8.3); for (let k = 0; k < 5; k++) bx(M.curtain, 0.07 + (k % 2) * 0.05, 1.85, 0.09, 16.9, 1.36, 9.4 - k * 0.085);
+  bx(M.metal, 0.03, 0.03, 2.2, 16.9, 2.3, 8.3); curtain(16.9, 9.42, 16.9, 8.62, 7);
   ivPole(17.15, 9.05); ivPole(17.2, 4.5);
   // 窗（外面亮天光）
   const sky = canvasTex(256, 128, (x, w, hh) => {
@@ -604,13 +680,19 @@ function retarget(src, dst, names) {
   return out;
 }
 
-const GL_HEAD = 'varying vec3 vBind;\nuniform vec3 uShirt,uPants,uSkin,uShoe,uHair;\nuniform float uStripe,uSleeve,uBald,uWhite;\n';
+const GL_HEAD = 'varying vec3 vBind;\nuniform vec3 uShirt,uPants,uSkin,uShoe,uHair;\nuniform float uStripe,uSleeve,uBald,uWhite;\nvarying vec3 vBN;\nuniform sampler2D uPajama,uPlaid;\nuniform float uPajOk,uPlaidOk,uPlaidOn;\n';
 // Soldier.glb：网格是厘米、Z 朝上；按绑定姿势的高度/左右分区上色，保留原贴图明暗当布料细节
 const GL_X = `{
   vec3 p = vec3(vBind.x, vBind.z, vBind.y) * 0.01; float ax = abs(p.x);
   vec3 t = diffuseColor.rgb; float sh = 0.5 + 1.1 * dot(t, vec3(0.3, 0.59, 0.11));
   float band = step(0.5, fract((ax > 0.22 && p.y > 1.2 ? p.y : p.x) * 24.0));
   vec3 shirt = mix(uShirt, mix(vec3(0.92), uShirt, band), uStripe), pants = mix(uPants, mix(vec3(0.92), uPants, band), uStripe);
+  // v3.1 布料贴图：按绑定姿势的米制坐标投影（正面用 x、侧面用 z；袖子沿手臂方向），条纹宽 2 cm
+  vec3 bn = vec3(vBN.x, vBN.z, vBN.y);
+  vec2 cu = (ax > 0.22 && p.y > 1.2) ? vec2(abs(bn.y) > 0.7 ? p.z : p.y, p.x) : vec2(abs(bn.x) > 0.7 ? p.z : p.x, p.y);
+  vec3 pj = texture2D(uPajama, cu / 0.32).rgb, pl = texture2D(uPlaid, cu / 0.42).rgb * (0.45 + 1.5 * uShirt);
+  float kp = uStripe * uPajOk; shirt = mix(shirt, pj * 0.92, kp); pants = mix(pants, pj * 0.92, kp);
+  shirt = mix(shirt, pl, uPlaidOn * uPlaidOk);
   vec3 c;
   if (p.y < 0.1) c = uShoe * sh;
   else if (p.y < 1.0 && ax < 0.36) c = pants * sh;
@@ -641,10 +723,10 @@ function dressMat(kind, U, src) {
   mat.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, U);
     const isl = kind === 'm';
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBind;' + (isl ? '\nattribute float aIsl; varying float vIsl;' : '')).replace('#include <begin_vertex>', '#include <begin_vertex>\nvBind = position;' + (isl ? ' vIsl = aIsl;' : ''));
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBind; varying vec3 vBN;' + (isl ? '\nattribute float aIsl; varying float vIsl;' : '')).replace('#include <begin_vertex>', '#include <begin_vertex>\nvBind = position; vBN = normal;' + (isl ? ' vIsl = aIsl;' : ''));
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + GL_HEAD + (isl ? 'varying float vIsl;\n' : '')).replace('#include <map_fragment>', '#include <map_fragment>\n' + (kind === 'm' ? GL_M : kind === 'v' ? GL_V : GL_X.replace('HEADCOL', HEAD_GL)));
   };
-  mat.customProgramCacheKey = () => 'dress3-' + kind;
+  mat.customProgramCacheKey = () => 'dress31-' + kind;
   return mat;
 }
 const HEAD_GL = 'uHair * (0.6 + 0.9 * sh)';
@@ -670,7 +752,7 @@ function makeChar(kind, o = {}) {
   const PIV = tpl.hipH * s; rig.position.y = PIV; hold.position.y = -PIV;
   g.add(rig); rig.add(hold); hold.add(inner); scene.add(g);
   const U = { uShirt: col(o.shirt ?? 0x556070), uPants: col(o.pants ?? 0x2c3038), uSkin: col(o.skin ?? 0xd9a888), uShoe: col(o.shoe ?? 0x1c1c1e), uHair: col(o.hair ?? 0x17130f),
-    uStripe: { value: o.stripe ? 1 : 0 }, uSleeve: { value: o.sleeve ?? (kind === 'm' ? 0.27 : 0.76) }, uBald: { value: o.bald ? 0.2 : 0 }, uWhite: { value: 0 } };
+    uStripe: { value: o.stripe ? 1 : 0 }, uSleeve: { value: o.sleeve ?? (kind === 'm' ? 0.27 : 0.76) }, uBald: { value: o.bald ? 0.2 : 0 }, uWhite: { value: 0 }, uPlaidOn: { value: o.plaid ? 1 : 0 }, ...CLOTH };
   const mats = [], meshes = [];
   model.traverse(m => { if (m.isSkinnedMesh) { m.material = dressMat(/visor/i.test(m.name) ? 'v' : kind, U, m.material); m.frustumCulled = false; m.castShadow = !!o.shadow; m.receiveShadow = false; mats.push(m.material); meshes.push(m); } });
   const b = findBones(model);
@@ -783,7 +865,7 @@ function animate(c, dt) {
     ik.w += (ik.tw - ik.w) * (1 - Math.exp(-16 * dt));
     if (ik.w < 0.01) continue;
     cw(c, ik.p.x, ik.p.y, ik.p.z, _t);
-    if (ik.elbow) cw(c, side * 0.5, 0.1, 1, _pole).sub(c.g.position); else cw(c, side * 0.35, -1, -0.25, _pole).sub(c.g.position);   // 肘击：肘尖朝前
+    if (ik.elbow) cw(c, side * 0.4, 0.3, 1, _pole).sub(c.g.position); else cw(c, side * 0.35, -1, -0.25, _pole).sub(c.g.position);   // 肘击：肘尖朝前
     ikArm(arm, fore, hand, _t, _pole, ik.w);
   }
 }
@@ -1199,7 +1281,7 @@ function updatePlayer(dt) {
     const p = clamp(1 - P.punchT / (P.punchDur || PD), 0, 1), out = R * (0.5 + 0.6 * Math.sin(p * Math.PI * 0.5)), back = R * (1.05 - 0.6 * p);
     const hit = P.hand ? R_ : L_, oth = P.hand ? L_ : R_, sd = P.hand ? -1 : 1, kind = P.punchT > 0 ? P.punchKind : 'punch', sw = Math.sin(p * Math.PI);
     if (kind === 'biu') { setIK(hit, 0, sh + 0.02 + 0.12 * sw, R * (0.55 + 0.6 * sw), 1, 0.85); setIK(oth, 0, sh - 0.2, R * 0.42, 1, 0.8); P.bend = 0.1 * sw; P.twist = -sd * 0.22 * sw; }   // 标指：指尖直取咽喉
-    else if (kind === 'elbow') { hit.elbow = true; setIK(hit, -sd * 0.12, sh + 0.03, 0.1 + 0.08 * sw, 1, 0.85); setIK(oth, 0, sh - 0.2, R * 0.4, 1, 0.8); P.bend = 0.2 * sw; P.twist = -sd * 0.6 * sw; }   // 肘：转腰送肘
+    else if (kind === 'elbow') { hit.elbow = true; setIK(hit, -sd * (0.06 + 0.2 * sw), sh + 0.02 + 0.1 * sw, 0.1 + 0.16 * sw, 1, 0.9); setIK(oth, sd * 0.08, sh - 0.24, R * 0.26, 1, 0.85); P.bend = 0.34 * sw; P.twist = -sd * 1.0 * sw; }   // 肘：转腰送肘
     else { setIK(hit, 0, sh - 0.02, out, 1, 0.8); setIK(oth, 0, sh - 0.17, back, 1, 0.8); P.bend = 0.07; P.twist = (P.hand ? 1 : -1) * 0.06; }
   }
   if (P.kickT > 0) {                                                 // 提膝 → 弹出 → 收腿
@@ -1356,13 +1438,13 @@ function buildCast() {
     pakT: 0, pakCd: 0, fightT: 0, hurtT: 0, stun: 0, state: 'free', tgt: null,
     punchKind: 'punch', punchDur: PD, kickT: 0, kickDur: 0.36, kickType: 'front', lastKick: '', kickChainT: 0, kickQ: false, kickHit: true, shift0: new V3(), shift1: new V3() });
 
-  e1 = makeEnemy({ name: '把医院当酒店的家属', hp: 30, finisher: 'cun', wide: 1.16, height: 1.71, shirt: 0xa8a294, pants: 0x3a3d44, hair: 0x1a1612, bald: true, atk: 'swing' });
+  e1 = makeEnemy({ name: '把医院当酒店的家属', hp: 30, finisher: 'cun', wide: 1.16, height: 1.71, shirt: 0xa8a294, pants: 0x3a3d44, hair: 0x1a1612, bald: true, atk: 'swing', plaid: true });
   e1.g.position.set(-8, 0, 2.55); e1.face = 0; e1.cunTarget = CHAIR_HIT; e1.gesture = 'scold';
   m1 = makeEnemy({ name: '跟班亲戚', hp: 22, height: 1.74, shirt: 0x4d5f55, pants: 0x2b2f38, atk: 'push' });
   m1.g.position.set(-9.15, 0, 2.2); m1.face = 0.3; m1.noAttack = true; m1.noBlock = true;
-  m2 = makeEnemy({ name: '跟班亲戚', hp: 22, height: 1.68, shirt: 0x7b4f43, pants: 0x4a4f58, hair: 0x2a221c, atk: 'push' });
+  m2 = makeEnemy({ name: '跟班亲戚', hp: 22, height: 1.68, shirt: 0x7b4f43, pants: 0x4a4f58, hair: 0x2a221c, atk: 'push', plaid: true });
   m2.g.position.set(-6.9, 0, 2.15); m2.face = -0.3; m2.needParry = true; m2.firstWind = 1.3; m2.atk = 'push';
-  e2 = makeEnemy({ name: '禁烟牌下直播的家属', hp: 26, height: 1.76, shirt: 0x39466a, pants: 0x23262c, sleeve: 0.46 });
+  e2 = makeEnemy({ name: '禁烟牌下直播的家属', hp: 26, height: 1.76, shirt: 0x39466a, pants: 0x23262c, sleeve: 0.46, plaid: true });
   e2.g.position.set(8.0, 0, -1.05); e2.face = 0.5; e2.gesture = 'phone';
   e3 = makeEnemy({ name: '凌晨按铃二十次的大哥', hp: 36, finisher: 'throw', wide: 1.1, height: 1.82, stripe: true, shirt: 0x4f7fb5, pants: 0x4f7fb5, shoe: 0x6b4a33, atk: 'push', speed: 1.5 });
   e3.g.position.set(17.15, 0, 7.5); e3.face = 1.0; e3.gesture = 'tug';
@@ -1403,17 +1485,50 @@ const dummyD = () => Math.hypot(P.g.position.x - DUMMY.x, P.g.position.z - DUMMY
 const dummyAng = () => Math.atan2(DUMMY.x - P.g.position.x, DUMMY.z - P.g.position.z);
 function buildDummy() {
   const g = new THREE.Group(), body = new THREE.Group(); g.position.set(DUMMY.x, 0, DUMMY.z); g.rotation.y = DUMMY.face; g.add(body); scene.add(g);
-  const wood = new THREE.MeshStandardMaterial({ color: 0x8f5a34, roughness: 0.48, map: M.wood.map }), dark = std(0x3a2314, 0.6);
+  // v3.1 木纹：竖向年轮纹 + 几处木节（程序化，绕桩身一圈无缝）
+  const grain = canvasTex(256, 512, (x, w, h) => {
+    x.fillStyle = '#9a6238'; x.fillRect(0, 0, w, h);
+    for (let i = 0; i < 90; i++) {
+      const x0 = Math.random() * w, a = rand(2, 7), f = rand(0.006, 0.02), ph = rand(0, 6), dk = Math.random() < 0.7;
+      x.strokeStyle = dk ? `rgba(58,30,12,${rand(0.08, 0.3)})` : `rgba(214,160,104,${rand(0.06, 0.2)})`; x.lineWidth = rand(0.6, 2.4);
+      for (const off of [-w, 0, w]) { x.beginPath(); for (let y = 0; y <= h; y += 8) { const px = x0 + off + Math.sin(y * f + ph) * a; y ? x.lineTo(px, y) : x.moveTo(px, y); } x.stroke(); }
+    }
+    for (const [kx, ky] of [[60, 130], [190, 330], [110, 440]]) for (let r = 13; r > 1; r -= 2.5) { x.strokeStyle = `rgba(48,24,10,${0.5 - r * 0.028})`; x.lineWidth = 1.3; x.beginPath(); x.ellipse(kx, ky, r * 0.55, r, 0, 0, 7); x.stroke(); }
+  });
+  grain.wrapS = grain.wrapT = THREE.RepeatWrapping;
+  const rings = canvasTex(128, 128, (x, w, h) => {                                                       // 桩顶端面：年轮
+    x.fillStyle = '#a56c40'; x.fillRect(0, 0, w, h);
+    for (let r = 4; r < 64; r += rand(3, 6)) { x.strokeStyle = `rgba(60,32,14,${rand(0.25, 0.55)})`; x.lineWidth = rand(0.8, 2); x.beginPath(); x.ellipse(60, 66, r, r * 0.94, 0.3, 0, 7); x.stroke(); }
+    x.strokeStyle = 'rgba(40,20,8,.6)'; x.lineWidth = 1.2; x.beginPath(); x.moveTo(60, 66); x.lineTo(104, 40); x.stroke();
+  });
+  const wood = new THREE.MeshStandardMaterial({ color: 0xf2e2d0, roughness: 0.5, map: grain }), dark = std(0x3a2314, 0.6);
+  const endMat = new THREE.MeshStandardMaterial({ color: 0xe8d6c2, roughness: 0.6, map: rings }), hole = std(0x1c0f07, 0.9);
   const add = (par, geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; par.add(m); return m; };
   add(g, new THREE.BoxGeometry(0.86, 0.07, 0.62), dark, 0, 0.035, -0.04);                               // 底座
   for (const sx of [-0.36, 0.36]) add(g, new THREE.BoxGeometry(0.075, 1.5, 0.075), dark, sx, 0.8, -0.2);   // 后架两根立柱 + 两道横梁
   for (const y of [0.5, 1.34]) add(g, new THREE.BoxGeometry(0.8, 0.06, 0.045), dark, 0, y, -0.17);
   add(body, new THREE.CylinderGeometry(0.105, 0.105, 1.44, 20), wood, 0, 0.88, 0);                       // 桩身
   add(body, new THREE.CylinderGeometry(0.109, 0.109, 0.035, 20), dark, 0, 1.6, 0);
+  add(body, new THREE.CylinderGeometry(0.09, 0.105, 0.03, 20), wood, 0, 1.632, 0);                       // 桩顶倒角 + 年轮端面
+  { const cap = add(body, new THREE.CircleGeometry(0.09, 20), endMat, 0, 1.648, 0); cap.rotation.x = -Math.PI / 2; }
+  add(body, new THREE.CylinderGeometry(0.108, 0.108, 0.03, 20), dark, 0, 0.175, 0);
+  // 榫眼：方孔框（正面进、背面出），榫头从背面穿出，再打一根木销
+  const mortise = (x, y, sz = 0.07) => {
+    add(body, new THREE.BoxGeometry(sz, sz, 0.03), hole, x, y, Math.sqrt(0.105 * 0.105 - x * x) - 0.011);
+    add(body, new THREE.BoxGeometry(sz * 0.86, sz * 0.86, 0.03), hole, -x, y, -Math.sqrt(0.105 * 0.105 - x * x) + 0.011);
+    add(body, new THREE.BoxGeometry(sz * 0.62, sz * 0.62, 0.07), wood, -x, y, -0.125);
+    const pin = add(body, new THREE.CylinderGeometry(0.007, 0.009, sz * 1.25, 6), dark, -x, y, -0.14); pin.rotation.z = 0.12;
+  };
+  mortise(0.045, 1.33); mortise(-0.045, 1.27); mortise(0, 0.98); mortise(0, 0.6, 0.085);
+  for (const y of [0.5, 1.34]) for (const sx of [-0.36, 0.36]) {                                         // 后架：横梁穿过立柱的榫头 + 销
+    add(g, new THREE.BoxGeometry(0.05, 0.045, 0.03), wood, sx + Math.sign(sx) * 0.05, y, -0.17);
+    add(g, new THREE.BoxGeometry(0.012, 0.075, 0.012), dark, sx + Math.sign(sx) * 0.058, y, -0.17);
+  }
   body.position.y = 0.0;
   function arm(y, x, yaw, len) {                                                                        // 桩手：根粗梢细，带弹簧晃动
     const pv = new THREE.Group(); pv.position.set(x, y, 0.07); pv.rotation.y = yaw; body.add(pv);
     const geo = new THREE.CylinderGeometry(0.02, 0.033, len, 10); geo.rotateX(Math.PI / 2); geo.translate(0, 0, len / 2); add(pv, geo, wood, 0, 0, 0);
+    add(pv, new THREE.BoxGeometry(0.05, 0.05, 0.09), wood, 0, 0, 0.055);                                  // 桩手根部的方榫
     return { pv, yaw0: yaw, a: 0, v: 0, yo: 0, yt: 0 };
   }
   const arms = [arm(1.33, 0.045, 0.3, 0.48), arm(1.27, -0.045, -0.3, 0.48), arm(0.98, 0, 0, 0.42)];     // 上两手 + 中一手
