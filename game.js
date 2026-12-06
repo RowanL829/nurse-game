@@ -1065,31 +1065,14 @@ function aimBone(bone, child, dir, k) {
 const _WR = new V3(), _WU = new V3(0, 1, 0), _WF = new V3(), _WD = new V3();
 function wallImpactPose(c) {
   const b=c.b, right=_WR.set(Math.cos(c.face),0,-Math.sin(c.face)), up=_WU, front=_WF.set(Math.sin(c.face),0,Math.cos(c.face)), d=_WD;     // v7：每帧不再 new 向量
-  c.rig.scale.z=0.24; // impact silhouette is compressed into the wall plane
-  c.rig.rotation.set(0,0,(c.wallIndex%2?1:-1)*0.48); c.rig.position.y=c.PIV; c.inner.position.y=0;c.g.updateMatrixWorld(true);
-  // Undo the airborne folded spine before pinning the silhouette to the wall.
-  for(const [p,q] of [[b.hips,b.spine],[b.spine,b.spine1],[b.spine1,b.spine2],[b.spine2,b.neck],[b.neck,b.head]]) if(p&&q) aimBone(p,q,up,1);
+  c.rig.rotation.set(0,0,(c.wallIndex%2?1:-1)*0.12); c.rig.position.y=c.PIV; c.inner.position.y=0;c.g.updateMatrixWorld(true);
   for(const [sg,a,f,h,u,l,foot] of [[1,b.lArm,b.lFore,b.lHand,b.lUp,b.lLeg,b.lFoot],[-1,b.rArm,b.rFore,b.rHand,b.rUp,b.rLeg,b.rFoot]]) {
-    d.copy(right).multiplyScalar(sg*(sg===1?.91:.63)).addScaledVector(up,sg===1?-.12:-.48).normalize();aimBone(a,f,d,1);
-    d.copy(right).multiplyScalar(sg*(sg===1?.52:.77)).addScaledVector(up,sg===1?-.52:-.18).normalize();aimBone(f,h,d,1);
-    d.copy(right).multiplyScalar(sg*.32).addScaledVector(up,-.94).normalize();aimBone(u,l,d,1);
-    d.copy(up).multiplyScalar(-.88).addScaledVector(right,-sg*.24).normalize();aimBone(l,foot,d,1);
+    d.copy(right).multiplyScalar(sg*.86).addScaledVector(up,.48).normalize();aimBone(a,f,d,1);
+    d.copy(right).multiplyScalar(sg*.72).addScaledVector(up,.68).normalize();aimBone(f,h,d,1);
+    d.copy(right).multiplyScalar(sg*.34).addScaledVector(up,-.90).addScaledVector(front,.25).normalize();aimBone(u,l,d,1);
+    d.copy(up).multiplyScalar(-.85).addScaledVector(front,-.32).addScaledVector(right,sg*.14).normalize();aimBone(l,foot,d,1);
   }
   c.g.updateMatrixWorld(true);
-  for(const mesh of c.meshes) if(mesh.isSkinnedMesh) mesh.skeleton.update();
-  // Re-anchor after posing every frame: animation resets the rig before this pass.
-  const plane=c.wallIndex<3?front.z*5.5:c.wallIndex<5?front.x*-2:front.z*-3.5;
-  let gap=Infinity, low=Infinity;
-  for(const mesh of c.meshes)if(mesh.isSkinnedMesh)for(let i=0;i<mesh.geometry.attributes.position.count;i++){
-    mesh.getVertexPosition(i,_gv);_gv.applyMatrix4(mesh.matrixWorld);gap=Math.min(gap,_gv.dot(front)-plane);low=Math.min(low,_gv.y);
-  }
-  // Move the actor root in world space; refresh bone matrices after translation.
-  // Moving inner alone leaves attached-mode bind inverses and cached bone matrices
-  // in different frames until the render pass, invalidating the contact measurement.
-  if(Number.isFinite(gap))c.g.position.addScaledVector(front,0.012-gap);
-  if(Number.isFinite(low))c.g.position.y += 0.025-low;
-  c.g.updateMatrixWorld(true);
-  for(const mesh of c.meshes) if(mesh.isSkinnedMesh) mesh.skeleton.update();
 }
 function layPose(c) {
   const b = c.b, k = c.lay, style = c.layStyle ?? (c.layStyle = chars.indexOf(c) % 5);
@@ -1472,7 +1455,7 @@ function hitWalker(kind, reach) {
   // v6.6：坐着的人（候诊椅 / 病床边）也能打中：反馈和路人一样（闪白、冲击、拟声字、喊一句），只是人不离开椅子 —— 上身往后仰 / 被踢得弯腰，缓一会儿坐回去
   let pick = null, pd = 9;                                                        // 打离得最近的那一个
   for (const c of walkers.concat(sitters)) {
-    if (!c.visible || !c.g.visible) continue;
+    if (!c.visible || !c.g.visible || c.downed) continue;
     const hp = c.pose === 'sit' ? wpos(c.b.spine2, _v2) : c.g.position, dx = hp.x - pp.x, dz = hp.z - pp.z, d = Math.hypot(dx, dz);
     if (d <= reach + (c.pose === 'sit' ? 0.15 : 0) && (dx * fx + dz * fz) / (d || 1) >= 0.3 && d < pd) { pd = d; pick = c; }
   }
@@ -1481,7 +1464,9 @@ function hitWalker(kind, reach) {
     const dx = hp.x - pp.x, dz = hp.z - pp.z, d = Math.hypot(dx, dz);
     const nx = dx / (d || 1), nz = dz / (d || 1), isKick = kind === 'front' || kind === 'side' || kind === 'low';
     c.hurtT = 1.8; c.twist = (P.hand ? 1 : -1) * 0.25; c.hits = (c.hits || 0) + 1; c.flash = 0.12;
-    if (seat) { c.lean = Math.min((c.lean || 0) + (isKick ? 0.45 : 0.35), 0.7); c.bend = isKick ? 0.25 : 0; c.lookP = 2.5; }
+    if (seat) { c.lean = Math.min((c.lean || 0) + (isKick ? 0.45 : 0.35), 0.7); c.bend = isKick ? 0.25 : 0; c.lookP = 2.5;
+      if (c.hits >= 3) { c.downed = true; c.lean = 0.75; c.bend = 0.3; }   /* v7.0.7：打三下就瘫在椅子上不起来 */ }
+    else if (c.hits >= 3) { c.downed = true; c.hurtT = 0; c.moveAmt = 0; c.knock.set(0, 0, 0); c.layStyle = c.hits % 4; c.laySurface = 0; c.lying = true; layDown(c); voice(c, 'oof', 0.05); }   /* v7.0.7：路人打三下就倒地躺着，不再爬起来 */
     else {
       c.knock.set(nx * (isKick ? 3.2 : 1.5), 0, nz * (isKick ? 3.2 : 1.5)); c.moveAmt = 0;
       if (isKick) { c.bend = Math.min(c.bend + 0.5, 0.7); c.lean *= 0.3; } else c.lean = Math.min(c.lean + 0.32, 0.6);
@@ -2342,7 +2327,7 @@ function updateCamera(rdt) {
   comboZ += ((P.comboT > 0 && P.combo >= 2 ? Math.min(P.combo, 12) / 12 * 0.3 : 0) - comboZ) * (1 - Math.exp(-4 * rdt));   // 连击越高镜头越近
   const zoom = Math.max(camZoom, comboZ);
   const sx = (Math.random() - 0.5) * shake, sy = (Math.random() - 0.5) * shake;
-  camera.fov = cutPhase === 'eyes' ? 26 : 58 - zoom * 10; camera.updateProjectionMatrix();
+  camera.fov = cutPhase === 'eyes' ? 22 : 58 - zoom * 10; camera.updateProjectionMatrix();
   if (cine.t > 0) {
     cine.t -= rdt;
     _n.subVectors(cine.pos, cine.look); const len = _n.length(); _n.divideScalar(len);
@@ -2515,6 +2500,7 @@ function updateHUD() {
 function updateExtras(dt) {
   for (const c of walkers) {
     const p = c.g.position; if (c.flash > 0) c.flash -= dt;
+    if (c.downed) { animate(c, dt); continue; }
     c.lean *= Math.exp(-4 * dt); c.bend *= Math.exp(-3 * dt); c.twist *= Math.exp(-8 * dt);
     if (c.hurtT > 0) {                                            // v6.5：挨了一下 → 踉跄后退，转过来看着主角，缓一会儿再走
       c.hurtT -= dt; moveBody(p, c.knock.x * dt, c.knock.z * dt, 0.3); c.knock.multiplyScalar(Math.exp(-7 * dt));
@@ -2534,7 +2520,7 @@ function updateExtras(dt) {
     animate(senior, dt);
   }
   for (const c of sitters) {                                       // v6.2：坐着的人也会呼吸、转头看主角
-    if (c.lean || c.bend || c.twist) { c.lean *= Math.exp(-3.5 * dt); c.bend *= Math.exp(-3 * dt); c.twist *= Math.exp(-6 * dt); if (Math.abs(c.lean) + Math.abs(c.bend) + Math.abs(c.twist) < 0.003) c.lean = c.bend = c.twist = 0; }   // v6.6：挨打后仰 / 弯腰慢慢回正
+    if (c.downed) { c.lean = 0.75; c.bend = 0.3; } else if (c.lean || c.bend || c.twist) { c.lean *= Math.exp(-3.5 * dt); c.bend *= Math.exp(-3 * dt); c.twist *= Math.exp(-6 * dt); if (Math.abs(c.lean) + Math.abs(c.bend) + Math.abs(c.twist) < 0.003) c.lean = c.bend = c.twist = 0; }   // v6.6：挨打后仰 / 弯腰慢慢回正
     if (c.hurtT > 0) c.hurtT -= dt; if (c.flash > 0) c.flash -= dt;
     animate(c, dt);
   }
@@ -2864,8 +2850,8 @@ async function ending() {
         eyeW = nose.addScaledVector(new V3(0, 1, 0), -0.055).addScaledVector(fw, -0.02); }
     }
     const toL = w => { const dx = w.x - cutC.x, dz = w.z - cutC.z; return [dx * Math.cos(cutF) - dz * Math.sin(cutF), w.y, dx * Math.sin(cutF) + dz * Math.cos(cutF)]; };
-    const L0 = toL(eyeW), C0 = toL(eyeW.clone().addScaledVector(fw, 0.6)), C1 = toL(eyeW.clone().addScaledVector(fw, 0.36));
-    camera.fov = 26; camera.updateProjectionMatrix();
+    const L0 = toL(eyeW), C0 = toL(eyeW.clone().addScaledVector(fw, 0.5).add(new V3(0, -0.1, 0))), C1 = toL(eyeW.clone().addScaledVector(fw, 0.26).add(new V3(0, -0.055, 0)));   /* 镜头略低于眼睛往上看，她低着头也正好瞪着镜头；推到只剩眼睛一条 */
+    camera.fov = 22; camera.updateProjectionMatrix();
     camShot(C0, L0); camShot(C1, L0, 0.42); P.eyeShot = { eye: eyeW.toArray(), fw: fw.toArray() };
   }
   cutEl.classList.add('eyes', 'lines'); speedLines(0.65);
