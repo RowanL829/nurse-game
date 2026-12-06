@@ -1099,10 +1099,9 @@ function layPose(c) {
   const bedPose = c.state === 'bed' || c.bedRest || (c.lying && c.static);    /* v7.0.3：病床上的人单独用自然平躺，不套地上的倒地姿势 */
   const roll = bedPose ? 0 : [0, Math.PI / 2, Math.PI, -Math.PI / 2, Math.PI / 2][style];
   rotWorld(c.rig, _LU, roll * k); c.g.updateMatrixWorld(true);
-  if (bedPose) {   /* 先把脊柱拉直（fall 动画末帧是扭着的），再判断朝向 */
-    wpos(b.neck, _LU).sub(wpos(b.hips, _LA)); _LU.y = 0; _LU.normalize();
-    for (const [p0, p1] of [[b.hips, b.spine], [b.spine, b.spine1], [b.spine1, b.spine2], [b.spine2, b.neck], [b.neck, b.head]]) if (p0 && p1) aimBone(p0, p1, _LU, k);
-    c.g.updateMatrixWorld(true);
+  if (bedPose) {   /* v7.0.5：病床用「站立静止姿势平放」—— 骨骼回到绑定姿势（身体笔直），整个人向后放倒成仰面 */
+    for (const m of c.meshes) if (m.isSkinnedMesh && m.skeleton) { m.skeleton.pose(); break; }
+    c.rig.rotation.set(-Math.PI / 2 * k, 0, 0); c.g.updateMatrixWorld(true);
   }
   if (bedPose) {   /* 头一律朝床头（靠墙 +X 那端，枕头在那） */
     wpos(b.neck, _LU).sub(wpos(b.hips, _LA)); _LU.y = 0; _LU.normalize();
@@ -1110,7 +1109,8 @@ function layPose(c) {
     rotWorld(c.rig, new V3(0, 1, 0), th * k); c.g.updateMatrixWorld(true);
   }
   if (bedPose) {   /* 胸口朝下就翻成仰面：前向 = (左肩-右肩) × (脖子-胯) */
-    const fwd = new V3().subVectors(wpos(b.lArm, new V3()), wpos(b.rArm, new V3())).cross(new V3().subVectors(wpos(b.neck, new V3()), wpos(b.hips, new V3())));
+    /* 胸口朝向用胯骨本地 +Z（Mixamo 骨架统一），比左右肩叉乘可靠 */
+    const fwd = new V3(0, 0, 1).applyQuaternion(b.hips.getWorldQuaternion(new Q4()));
     if (fwd.y < 0) { rotWorld(c.rig, _LU, Math.PI * k); c.g.updateMatrixWorld(true); }
   }
   wpos(b.neck, _LU).sub(wpos(b.hips, _LA)); _LU.y = 0; _LU.normalize();
@@ -1120,7 +1120,7 @@ function layPose(c) {
     const v = (c.bedVar ??= chars.indexOf(c) % 3);
     for (const [sg,arm,fore,hand] of [[1,b.lArm,b.lFore,b.lHand],[-1,b.rArm,b.rFore,b.rHand]]) {
       const onBelly = v === 2 && sg === 1;
-      D.copy(_LU).multiplyScalar(-1).addScaledVector(_LS, sg*(v === 1 ? 0.32 : 0.2)).addScaledVector(_LN, -0.06).normalize(); aimBone(arm,fore,D,k);
+      D.copy(_LU).multiplyScalar(-1).addScaledVector(_LS, sg*(v === 1 ? 0.16 : 0.1)).addScaledVector(_LN, -0.12).normalize(); aimBone(arm,fore,D,k);
       if (onBelly) D.copy(_LS).multiplyScalar(-sg*0.9).addScaledVector(_LU, 0.15).addScaledVector(_LN, 0.25).normalize();
       else D.copy(_LU).multiplyScalar(-1).addScaledVector(_LS, sg*0.12).addScaledVector(_LN, -0.04).normalize();
       aimBone(fore,hand,D,k);
@@ -2847,10 +2847,21 @@ async function ending() {
   // v6.8: final manga eye insert, actual nurse mesh, no replacement face assets.
   for (const c of crowd) c.g.visible = false; // insert camera sits inside the encircling crowd
   cutPhase = 'eyes'; P.sayT = 0; P.face = cutF; animate(P, 0, true); P.g.updateMatrixWorld(true);
-  const eye = wpos(P.b.head, new V3()), dx = eye.x - cutC.x, dz = eye.z - cutC.z;
-  const ex = dx * Math.cos(cutF) - dz * Math.sin(cutF), ez = dx * Math.sin(cutF) + dz * Math.cos(cutF), ey = eye.y + 0.071;
-  camera.fov = 34; camera.updateProjectionMatrix();
-  camShot([ex, ey, ez + 0.9], [ex, ey, ez]); camShot([ex, ey, ez + 0.68], [ex, ey, ez], 0.42);
+  { /* v7.0.5：眼神特写按头骨真实朝向对焦，两眼居中、只框眼睛一条 */
+    const hq = P.b.head.getWorldQuaternion(new Q4()), hp = wpos(P.b.head, new V3());
+    const up = new V3(0, 1, 0), fw = new V3(Math.sin(cutF), 0, Math.cos(cutF));   /* 头骨本地轴不可靠，用角色朝向 */
+    let eyeW = hp.clone().addScaledVector(up, 0.095).addScaledVector(fw, 0.07);
+    { /* 用网格顶点找鼻尖（头部范围内最靠前的点），眼睛 = 鼻尖上方一点，保证左右居中 */
+      const cen = hp.clone().addScaledVector(up, 0.1), v = new V3(), pts = [];
+      for (const m of P.meshes) if (m.isSkinnedMesh) { const n = m.geometry.attributes.position.count; for (let i = 0; i < n; i += 2) { m.getVertexPosition(i, v); v.applyMatrix4(m.matrixWorld); if (v.distanceTo(cen) < 0.16 && v.y < hp.y + 0.13) pts.push([v.clone().sub(cen).dot(fw), v.clone()]); } }
+      if (pts.length > 50) { pts.sort((a, b) => b[0] - a[0]); const top = pts.slice(0, Math.max(8, pts.length * 0.015 | 0)), nose = new V3(); for (const t of top) nose.add(t[1]); nose.multiplyScalar(1 / top.length);
+        eyeW = nose.addScaledVector(new V3(0, 1, 0), -0.055).addScaledVector(fw, -0.02); }
+    }
+    const toL = w => { const dx = w.x - cutC.x, dz = w.z - cutC.z; return [dx * Math.cos(cutF) - dz * Math.sin(cutF), w.y, dx * Math.sin(cutF) + dz * Math.cos(cutF)]; };
+    const L0 = toL(eyeW), C0 = toL(eyeW.clone().addScaledVector(fw, 0.6)), C1 = toL(eyeW.clone().addScaledVector(fw, 0.36));
+    camera.fov = 26; camera.updateProjectionMatrix();
+    camShot(C0, L0); camShot(C1, L0, 0.42); P.eyeShot = { eye: eyeW.toArray(), fw: fw.toArray() };
+  }
   cutEl.classList.add('eyes', 'lines'); speedLines(0.65);
   cutFlash.classList.remove('on'); void cutFlash.offsetWidth; cutFlash.classList.add('on');
   endingAudit.eyeAt = rtime; await rwait(0.8);
