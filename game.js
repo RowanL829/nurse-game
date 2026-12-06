@@ -1090,7 +1090,7 @@ function layPose(c) {
     const finger = hand.children.find(n=>n.isBone); if (finger) { D.y = -0.04; D.normalize(); aimBone(hand,finger,D,k); }
   }
   for (const [sg,up,leg,foot] of [[1,b.lUp,b.lLeg,b.lFoot],[-1,b.rUp,b.rLeg,b.rFoot]]) {
-    const bend = curled ? 0.72 : side ? 0.28 + (sg===1 ? 0.12 : 0) : sg===1 ? 0.32 : 0.08;
+    const bend = curled ? 0.72 : side ? 0.28 + (sg===1 ? 0.12 : 0) : sg===1 ? 0.66 : 0.38;
     D.copy(_LU).multiplyScalar(-1).addScaledVector(_LS,curled ? 0.85 : side ? (style===3?-0.38:0.38) : sg*0.12).addScaledVector(_LN,side || style===2 ? 0 : bend).normalize(); aimBone(up,leg,D,k);
     D.copy(_LU).multiplyScalar(-1).addScaledVector(_LS,curled ? -0.6 : side ? (style===3?0.24:-0.24) : sg*0.1).addScaledVector(_LN,side || style===2 ? 0 : -bend*0.7).normalize(); aimBone(leg,foot,D,k);
     const toe = sg === 1 ? b.lToe : b.rToe; if (toe) { D.y = 0; D.normalize(); aimBone(foot,toe,D,k); }
@@ -1233,7 +1233,7 @@ function uiTick(rdt) {
   if (hintT > 0) { hintT -= rdt; if (hintT <= 0) { hintEl.classList.remove('on'); if (hintSuffix) { hintSuffix = ''; renderHint(); } } }
   else if (hintObj) { stuckT += rdt; if (stuckT > 8) {                       // v6.3：卡住 8 秒再提示一次；目标还远就加一句怎么找
     stuckT = 0; const far = markTarget && P && Math.hypot(markTarget.position.x - P.g.position.x, markTarget.position.z - P.g.position.z) > 5;
-    hintSuffix = far ? ' · 跟着黄色箭头走' : ''; renderHint(); showHint(4); } }
+    hintSuffix = '';   /* v7.0.2：不再提黄色箭头 */ renderHint(); showHint(4); } }
 }
 let shake = 0, hitstop = 0, slowT = 0, slowK = 1, camZoom = 0;
 let orbT = 0, orbDur = 1, comboZ = 0;
@@ -2228,7 +2228,7 @@ marker.rotation.x = Math.PI; marker.visible = false; scene.add(marker);
 const navShape = new THREE.Shape();
 navShape.moveTo(-.18,-.45); navShape.lineTo(.18,-.45); navShape.lineTo(.18,.08); navShape.lineTo(.42,.08); navShape.lineTo(0,.62); navShape.lineTo(-.42,.08); navShape.lineTo(-.18,.08); navShape.closePath();
 const floorNav = new THREE.Mesh(new THREE.ShapeGeometry(navShape),new THREE.MeshBasicMaterial({color:0xffd52b,side:THREE.DoubleSide,depthWrite:false,depthTest:false,toneMapped:false}));
-floorNav.renderOrder=12; floorNav.rotation.x=-Math.PI/2; scene.add(floorNav);
+floorNav.renderOrder=12; floorNav.rotation.x=-Math.PI/2; floorNav.visible=false;   /* v7.0.2：Rowan 不要地面箭头 */
 
 let markTarget = null, markH = 2.3;
 // v6：自动锁定的敌人脚下一个转动的红圈
@@ -2533,7 +2533,7 @@ function update(dt) {
   updateCig(dt);
   marker.visible = !!markTarget && started && !chars.some(c => c.g === markTarget && c.tag && c.tag.shown && (c.tag.say.textContent || c.state === 'windup'));   // v6.1：目标头顶有台词气泡时先收起黄箭头，不压字
   { const e = P.lock; lockRing.visible = !!e && started; if (e) { lockRing.position.set(e.g.position.x, 0.03, e.g.position.z); lockRing.rotation.z = time * 2.2; lockRing.scale.setScalar(1 + Math.sin(time * 6) * 0.05); } }
-  floorNav.visible = !!markTarget && started && !cutOn;
+  floorNav.visible = false;   /* v7.0.2：去掉地面箭头 */
   if (markTarget) { const dx=markTarget.position.x-P.g.position.x,dz=markTarget.position.z-P.g.position.z,dist=Math.hypot(dx,dz)||1;
     floorNav.position.set(P.g.position.x+dx/dist*Math.min(1.5,dist),.045+Math.sin(time*4)*.012,P.g.position.z+dz/dist*Math.min(1.5,dist));
     floorNav.rotation.set(-Math.PI/2,0,Math.atan2(dx,-dz)); }
