@@ -1031,6 +1031,7 @@ function animate(c, dt, snap = false) {
     if (ik.elbow) cw(c, side * 0.4, 0.3, 1, _pole).sub(c.g.position); else cw(c, side * 0.35, -1, -0.25, _pole).sub(c.g.position);
     ikArm(arm, fore, hand, _t, _pole, ik.w);
   }
+  c.rig.scale.set(1,1,c.state === 'wall' ? 0.12 : 1);
   if (c.state === 'wall') wallImpactPose(c);
   if (c.lay > 0.002) layPose(c);
   if (gfixOn && !(c.lay > 0.002)) {                                                     // v6.1 贴地：蒙皮后的鞋底采样点最低处 = 地面（不陷、不飘）
@@ -1064,13 +1065,21 @@ function aimBone(bone, child, dir, k) {
 const _WR = new V3(), _WU = new V3(0, 1, 0), _WF = new V3(), _WD = new V3();
 function wallImpactPose(c) {
   const b=c.b, right=_WR.set(Math.cos(c.face),0,-Math.sin(c.face)), up=_WU, front=_WF.set(Math.sin(c.face),0,Math.cos(c.face)), d=_WD;     // v7：每帧不再 new 向量
-  c.rig.rotation.set(0,0,(c.wallIndex%2?1:-1)*0.62); c.rig.position.y=c.PIV; c.inner.position.y=0;c.g.updateMatrixWorld(true);
+  c.rig.rotation.set(0,0,(c.wallIndex%2?1:-1)*1.12); c.rig.position.y=c.PIV; c.inner.position.y=0;c.g.updateMatrixWorld(true);
   for(const [sg,a,f,h,u,l,foot] of [[1,b.lArm,b.lFore,b.lHand,b.lUp,b.lLeg,b.lFoot],[-1,b.rArm,b.rFore,b.rHand,b.rUp,b.rLeg,b.rFoot]]) {
     d.copy(right).multiplyScalar(sg*(sg===1?.91:.63)).addScaledVector(up,sg===1?-.12:-.48).normalize();aimBone(a,f,d,1);
     d.copy(right).multiplyScalar(sg*(sg===1?.52:.77)).addScaledVector(up,sg===1?-.52:-.18).normalize();aimBone(f,h,d,1);
-    d.copy(right).multiplyScalar(sg*.78).addScaledVector(up,-.52).addScaledVector(front,.12).normalize();aimBone(u,l,d,1);
-    d.copy(up).multiplyScalar(-.85).addScaledVector(front,-.32).addScaledVector(right,sg*.14).normalize();aimBone(l,foot,d,1);
+    d.copy(right).multiplyScalar(sg*.78).addScaledVector(up,-.52).normalize();aimBone(u,l,d,1);
+    d.copy(up).multiplyScalar(-.85).addScaledVector(right,sg*.14).normalize();aimBone(l,foot,d,1);
   }
+  c.g.updateMatrixWorld(true);
+  // Re-anchor after posing every frame: animation resets the rig before this pass.
+  const plane=c.wallIndex<3?front.z*5.5:c.wallIndex<5?front.x*-2:front.z*-3.5;
+  let gap=Infinity;
+  for(const mesh of c.meshes)if(mesh.isSkinnedMesh)for(let i=0;i<mesh.geometry.attributes.position.count;i++){
+    mesh.getVertexPosition(i,_gv);_gv.applyMatrix4(mesh.matrixWorld);gap=Math.min(gap,_gv.dot(front)-plane);
+  }
+  if(Number.isFinite(gap))c.g.position.addScaledVector(front,0.012-gap);
   c.g.updateMatrixWorld(true);
 }
 function layPose(c) {
@@ -1078,26 +1087,53 @@ function layPose(c) {
   // back, left side, prone, right side and curled side; never accumulate rig rolls.
   c.rig.rotation.set(0, 0, 0); c.rig.position.y = c.PIV; c.inner.position.y = 0; c.g.updateMatrixWorld(true);
   wpos(b.neck, _LU).sub(wpos(b.hips, _LA)).normalize();
-  const roll = [0, Math.PI / 2, Math.PI, -Math.PI / 2, Math.PI / 2][style];
+  const bedPose = c.state === 'bed' || c.bedRest || (c.lying && c.static);    /* v7.0.3：病床上的人单独用自然平躺，不套地上的倒地姿势 */
+  const roll = bedPose ? 0 : [0, Math.PI / 2, Math.PI, -Math.PI / 2, Math.PI / 2][style];
   rotWorld(c.rig, _LU, roll * k); c.g.updateMatrixWorld(true);
+  if (bedPose) {   /* 先把脊柱拉直（fall 动画末帧是扭着的），再判断朝向 */
+    wpos(b.neck, _LU).sub(wpos(b.hips, _LA)); _LU.y = 0; _LU.normalize();
+    for (const [p0, p1] of [[b.hips, b.spine], [b.spine, b.spine1], [b.spine1, b.spine2], [b.spine2, b.neck], [b.neck, b.head]]) if (p0 && p1) aimBone(p0, p1, _LU, k);
+    c.g.updateMatrixWorld(true);
+  }
+  if (bedPose) {   /* 胸口朝下就翻成仰面：前向 = (左肩-右肩) × (脖子-胯) */
+    const fwd = new V3().subVectors(wpos(b.lArm, new V3()), wpos(b.rArm, new V3())).cross(new V3().subVectors(wpos(b.neck, new V3()), wpos(b.hips, new V3())));
+    if (fwd.y < 0) { rotWorld(c.rig, _LU, Math.PI * k); c.g.updateMatrixWorld(true); }
+  }
   wpos(b.neck, _LU).sub(wpos(b.hips, _LA)); _LU.y = 0; _LU.normalize();
   _LS.set(_LU.z, 0, -_LU.x); _LN.set(0,1,0);
   const D = new V3(), curled = style === 4, side = style === 1 || style === 3 || curled;
-  for (const [sg,arm,fore,hand] of [[1,b.lArm,b.lFore,b.lHand],[-1,b.rArm,b.rFore,b.rHand]]) {
+  if (bedPose) {   /* 仰面平躺：手臂顺着身体放在两侧，腿伸直、微微分开，贴床面 */
+    const v = (c.bedVar ??= chars.indexOf(c) % 3);
+    for (const [sg,arm,fore,hand] of [[1,b.lArm,b.lFore,b.lHand],[-1,b.rArm,b.rFore,b.rHand]]) {
+      const onBelly = v === 2 && sg === 1;
+      D.copy(_LU).multiplyScalar(-1).addScaledVector(_LS, sg*(v === 1 ? 0.32 : 0.2)).addScaledVector(_LN, -0.06).normalize(); aimBone(arm,fore,D,k);
+      if (onBelly) D.copy(_LS).multiplyScalar(-sg*0.9).addScaledVector(_LU, 0.15).addScaledVector(_LN, 0.25).normalize();
+      else D.copy(_LU).multiplyScalar(-1).addScaledVector(_LS, sg*0.12).addScaledVector(_LN, -0.04).normalize();
+      aimBone(fore,hand,D,k);
+      const finger = hand.children.find(n=>n.isBone); if (finger) { aimBone(hand,finger,D,k); }
+    }
+    for (const [sg,up,leg,foot] of [[1,b.lUp,b.lLeg,b.lFoot],[-1,b.rUp,b.rLeg,b.rFoot]]) {
+      const knee = v === 1 && sg === 1 ? 0.12 : 0.03;
+      D.copy(_LU).multiplyScalar(-1).addScaledVector(_LS, sg*0.07).addScaledVector(_LN, knee).normalize(); aimBone(up,leg,D,k);
+      D.copy(_LU).multiplyScalar(-1).addScaledVector(_LS, sg*0.05).addScaledVector(_LN, -knee*0.6).normalize(); aimBone(leg,foot,D,k);
+      D.copy(_LN).multiplyScalar(0.9).addScaledVector(_LU, -0.3).addScaledVector(_LS, sg*0.15).normalize(); { const toe = sg === 1 ? b.lToe : b.rToe; if (toe) aimBone(foot, toe, D, k); }
+    }
+  }
+  else for (const [sg,arm,fore,hand] of [[1,b.lArm,b.lFore,b.lHand],[-1,b.rArm,b.rFore,b.rHand]]) {
     const drop = side && wpos(arm,_LA).y > wpos(b.hips,_LB).y + 0.05 ? -0.8 : 0;
     D.copy(_LU).multiplyScalar(curled ? 0.45 : style === 2 ? 0.15 : -0.55).addScaledVector(_LS,side ? (style===3?-0.45:0.45) : sg*0.65).addScaledVector(_LN,drop).normalize(); aimBone(arm,fore,D,k);
     D.copy(_LU).multiplyScalar(curled ? 0.7 : -0.28).addScaledVector(_LS,side ? (style===3?-0.28:0.28) : sg*0.48).addScaledVector(_LN,0).normalize(); aimBone(fore,hand,D,k);
     const finger = hand.children.find(n=>n.isBone); if (finger) { D.y = -0.04; D.normalize(); aimBone(hand,finger,D,k); }
   }
-  for (const [sg,up,leg,foot] of [[1,b.lUp,b.lLeg,b.lFoot],[-1,b.rUp,b.rLeg,b.rFoot]]) {
+  if (!bedPose) for (const [sg,up,leg,foot] of [[1,b.lUp,b.lLeg,b.lFoot],[-1,b.rUp,b.rLeg,b.rFoot]]) {
     const bend = curled ? 0.72 : side ? 0.28 + (sg===1 ? 0.12 : 0) : sg===1 ? 0.66 : 0.38;
     D.copy(_LU).multiplyScalar(-1).addScaledVector(_LS,curled ? 0.85 : side ? (style===3?-0.38:0.38) : sg*0.12).addScaledVector(_LN,side || style===2 ? 0 : bend).normalize(); aimBone(up,leg,D,k);
     D.copy(_LU).multiplyScalar(-1).addScaledVector(_LS,curled ? -0.6 : side ? (style===3?0.24:-0.24) : sg*0.1).addScaledVector(_LN,side || style===2 ? 0 : -bend*0.7).normalize(); aimBone(leg,foot,D,k);
     const toe = sg === 1 ? b.lToe : b.rToe; if (toe) { D.y = 0; D.normalize(); aimBone(foot,toe,D,k); }
   }
-  rotWorld(b.neck,_LN,(style%2 ? 1 : -1)*0.12*k);
+  if (!bedPose) rotWorld(b.neck,_LN,(style%2 ? 1 : -1)*0.12*k);
   // All skinned vertices, not just foot/head joints: cache the lift once the pose settles.
-  const cacheKey = `${style}:${k > 0.994 ? 'settled' : k.toFixed(3)}`;
+  const cacheKey = `${bedPose ? 'bed' : style}:${k > 0.994 ? 'settled' : k.toFixed(3)}`;
   if (c.layCacheKey !== cacheKey) {
     c.inner.position.y = 0; c.g.updateMatrixWorld(true); let lo = Infinity;
     for (const mesh of c.meshes) if (mesh.isSkinnedMesh) {
@@ -2092,7 +2128,7 @@ function buildCast() {
   buildCig();                                                    // v6.2：任务 2 只是在禁烟牌下抽烟（右手夹着一根大号香烟）
 
   grandpa = makeChar('patient', { name: '靠窗的大爷', height: 1.66 });
-  grandpa.face = -Math.PI / 2; grandpa.g.position.set(BED.x + 0.1, 0.62, BED.z[2]); grandpa.laySurface = 0.62; grandpa.layStyle = 0; layDown(grandpa); animate(grandpa, 0, true);
+  grandpa.face = -Math.PI / 2; grandpa.g.position.set(BED.x + 0.1, 0.62, BED.z[2]); grandpa.laySurface = 0.62; grandpa.layStyle = 0; grandpa.bedRest = true; layDown(grandpa); animate(grandpa, 0, true);
   // A fall clip's root is not its lying silhouette centre: place this stationary patient on the mattress.
   { const box = new THREE.Box3(), v = new V3(); grandpa.g.updateMatrixWorld(true); for (const m of grandpa.meshes) if (m.isSkinnedMesh) for (let i=0;i<m.geometry.attributes.position.count;i++) { m.getVertexPosition(i,v); box.expandByPoint(v.applyMatrix4(m.matrixWorld)); } const mid=box.getCenter(v); grandpa.g.position.x += BED.x-mid.x; grandpa.g.position.z += BED.z[2]-mid.z; grandpa.g.updateMatrixWorld(true); }
   grandpa.static = true; grandpa.lying = true; grandpa.pitchK = 1.08;
@@ -2351,7 +2387,7 @@ function layoutTags() {
   for (const it of tagItems) {
     const t = it.t, key = t.say.textContent + '|' + t.name._d + t.hp._d + t.ex._d + W;
     if (key !== t.key || !t.w) { t.key = key; t.w = t.el.offsetWidth; t.h = t.el.offsetHeight; }
-    const hw = t.w / 2 + 5, h = t.h; let x = it.x, y = it.y;
+    const hw = t.w / 2 + 20, h = t.h + 20; let x = it.x, y = it.y;
     if (!free(x - hw, x + hw, y, h)) {
       const cand = [];
       for (const r of tagRects) {
