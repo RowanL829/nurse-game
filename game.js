@@ -1031,16 +1031,16 @@ function animate(c, dt, snap = false) {
     if (ik.elbow) cw(c, side * 0.4, 0.3, 1, _pole).sub(c.g.position); else cw(c, side * 0.35, -1, -0.25, _pole).sub(c.g.position);
     ikArm(arm, fore, hand, _t, _pole, ik.w);
   }
-  c.rig.scale.set(1,1,c.state === 'wall' ? 0.12 : 1);
+  c.rig.scale.set(1, 1, c.state === 'wall' ? 0.58 : 1);
   if (c.state === 'wall') wallImpactPose(c);
-  if (c.lay > 0.002) layPose(c);
-  if (gfixOn && !(c.lay > 0.002)) {                                                     // v6.1 贴地：蒙皮后的鞋底采样点最低处 = 地面（不陷、不飘）
+  if (c.state !== 'wall' && c.lay > 0.002) layPose(c);
+  if (gfixOn && c.state !== 'wall' && !(c.lay > 0.002)) {                                                     // v6.1 贴地：蒙皮后的鞋底采样点最低处 = 地面（不陷、不飘）
     c.g.updateMatrixWorld(true);
     const m = c.meshes[0], idx = c.tpl.footIdx, e = m.matrixWorld.elements; let lo = 1e9;
     for (let i = 0; i < idx.length; i++) { m.getVertexPosition(idx[i], _gv); const y = e[1] * _gv.x + e[5] * _gv.y + e[9] * _gv.z + e[13]; if (y < lo) lo = y; }
     if (lo < 1e8) { const d = c.g.position.y + 0.003 - lo; c.gfix = clamp((c.gfix || 0) + d, -0.2, 0.3); c.inner.position.y += d; }
   }
-  if (c.sitFeet && !(c.lay > 0.002)) sitFeet(c);                                     // v7：坐着的人脚踩到地上（原来悬空 14–19 cm）
+  if (c.sitFeet && c.state !== 'wall' && !(c.lay > 0.002)) sitFeet(c);                                     // v7：坐着的人脚踩到地上（原来悬空 14–19 cm）
   // 喷到干粉发白 / 受击闪白
   const wv = c.U.uWhite.value;
   if (wv !== c.white) { c.white = wv; for (const m of c.mats) m.color.copy(m.userData.base).lerp(WHITE, wv); }
@@ -1065,22 +1065,31 @@ function aimBone(bone, child, dir, k) {
 const _WR = new V3(), _WU = new V3(0, 1, 0), _WF = new V3(), _WD = new V3();
 function wallImpactPose(c) {
   const b=c.b, right=_WR.set(Math.cos(c.face),0,-Math.sin(c.face)), up=_WU, front=_WF.set(Math.sin(c.face),0,Math.cos(c.face)), d=_WD;     // v7：每帧不再 new 向量
-  c.rig.rotation.set(0,0,(c.wallIndex%2?1:-1)*1.12); c.rig.position.y=c.PIV; c.inner.position.y=0;c.g.updateMatrixWorld(true);
+  c.rig.scale.z=0.24; // impact silhouette is compressed into the wall plane
+  c.rig.rotation.set(0,0,(c.wallIndex%2?1:-1)*0.48); c.rig.position.y=c.PIV; c.inner.position.y=0;c.g.updateMatrixWorld(true);
+  // Undo the airborne folded spine before pinning the silhouette to the wall.
+  for(const [p,q] of [[b.hips,b.spine],[b.spine,b.spine1],[b.spine1,b.spine2],[b.spine2,b.neck],[b.neck,b.head]]) if(p&&q) aimBone(p,q,up,1);
   for(const [sg,a,f,h,u,l,foot] of [[1,b.lArm,b.lFore,b.lHand,b.lUp,b.lLeg,b.lFoot],[-1,b.rArm,b.rFore,b.rHand,b.rUp,b.rLeg,b.rFoot]]) {
     d.copy(right).multiplyScalar(sg*(sg===1?.91:.63)).addScaledVector(up,sg===1?-.12:-.48).normalize();aimBone(a,f,d,1);
     d.copy(right).multiplyScalar(sg*(sg===1?.52:.77)).addScaledVector(up,sg===1?-.52:-.18).normalize();aimBone(f,h,d,1);
-    d.copy(right).multiplyScalar(sg*.78).addScaledVector(up,-.52).normalize();aimBone(u,l,d,1);
-    d.copy(up).multiplyScalar(-.85).addScaledVector(right,sg*.14).normalize();aimBone(l,foot,d,1);
+    d.copy(right).multiplyScalar(sg*.32).addScaledVector(up,-.94).normalize();aimBone(u,l,d,1);
+    d.copy(up).multiplyScalar(-.88).addScaledVector(right,-sg*.24).normalize();aimBone(l,foot,d,1);
   }
   c.g.updateMatrixWorld(true);
+  for(const mesh of c.meshes) if(mesh.isSkinnedMesh) mesh.skeleton.update();
   // Re-anchor after posing every frame: animation resets the rig before this pass.
   const plane=c.wallIndex<3?front.z*5.5:c.wallIndex<5?front.x*-2:front.z*-3.5;
-  let gap=Infinity;
+  let gap=Infinity, low=Infinity;
   for(const mesh of c.meshes)if(mesh.isSkinnedMesh)for(let i=0;i<mesh.geometry.attributes.position.count;i++){
-    mesh.getVertexPosition(i,_gv);_gv.applyMatrix4(mesh.matrixWorld);gap=Math.min(gap,_gv.dot(front)-plane);
+    mesh.getVertexPosition(i,_gv);_gv.applyMatrix4(mesh.matrixWorld);gap=Math.min(gap,_gv.dot(front)-plane);low=Math.min(low,_gv.y);
   }
+  // Move the actor root in world space; refresh bone matrices after translation.
+  // Moving inner alone leaves attached-mode bind inverses and cached bone matrices
+  // in different frames until the render pass, invalidating the contact measurement.
   if(Number.isFinite(gap))c.g.position.addScaledVector(front,0.012-gap);
+  if(Number.isFinite(low))c.g.position.y += 0.025-low;
   c.g.updateMatrixWorld(true);
+  for(const mesh of c.meshes) if(mesh.isSkinnedMesh) mesh.skeleton.update();
 }
 function layPose(c) {
   const b = c.b, k = c.lay, style = c.layStyle ?? (c.layStyle = chars.indexOf(c) % 5);
@@ -1094,6 +1103,11 @@ function layPose(c) {
     wpos(b.neck, _LU).sub(wpos(b.hips, _LA)); _LU.y = 0; _LU.normalize();
     for (const [p0, p1] of [[b.hips, b.spine], [b.spine, b.spine1], [b.spine1, b.spine2], [b.spine2, b.neck], [b.neck, b.head]]) if (p0 && p1) aimBone(p0, p1, _LU, k);
     c.g.updateMatrixWorld(true);
+  }
+  if (bedPose) {   /* 头一律朝床头（靠墙 +X 那端，枕头在那） */
+    wpos(b.neck, _LU).sub(wpos(b.hips, _LA)); _LU.y = 0; _LU.normalize();
+    const th = Math.atan2(1, 0) - Math.atan2(_LU.x, _LU.z);
+    rotWorld(c.rig, new V3(0, 1, 0), th * k); c.g.updateMatrixWorld(true);
   }
   if (bedPose) {   /* 胸口朝下就翻成仰面：前向 = (左肩-右肩) × (脖子-胯) */
     const fwd = new V3().subVectors(wpos(b.lArm, new V3()), wpos(b.rArm, new V3())).cross(new V3().subVectors(wpos(b.neck, new V3()), wpos(b.hips, new V3())));
@@ -1122,13 +1136,13 @@ function layPose(c) {
   else for (const [sg,arm,fore,hand] of [[1,b.lArm,b.lFore,b.lHand],[-1,b.rArm,b.rFore,b.rHand]]) {
     const drop = side && wpos(arm,_LA).y > wpos(b.hips,_LB).y + 0.05 ? -0.8 : 0;
     D.copy(_LU).multiplyScalar(curled ? 0.45 : style === 2 ? 0.15 : -0.55).addScaledVector(_LS,side ? (style===3?-0.45:0.45) : sg*0.65).addScaledVector(_LN,drop).normalize(); aimBone(arm,fore,D,k);
-    D.copy(_LU).multiplyScalar(curled ? 0.7 : -0.28).addScaledVector(_LS,side ? (style===3?-0.28:0.28) : sg*0.48).addScaledVector(_LN,0).normalize(); aimBone(fore,hand,D,k);
+    D.copy(_LU).multiplyScalar(curled ? 0.7 : 0.25).addScaledVector(_LS,side ? (style===3?-0.28:0.28) : -sg*0.5).addScaledVector(_LN,0).normalize(); aimBone(fore,hand,D,k);
     const finger = hand.children.find(n=>n.isBone); if (finger) { D.y = -0.04; D.normalize(); aimBone(hand,finger,D,k); }
   }
   if (!bedPose) for (const [sg,up,leg,foot] of [[1,b.lUp,b.lLeg,b.lFoot],[-1,b.rUp,b.rLeg,b.rFoot]]) {
     const bend = curled ? 0.72 : side ? 0.28 + (sg===1 ? 0.12 : 0) : sg===1 ? 0.66 : 0.38;
-    D.copy(_LU).multiplyScalar(-1).addScaledVector(_LS,curled ? 0.85 : side ? (style===3?-0.38:0.38) : sg*0.12).addScaledVector(_LN,side || style===2 ? 0 : bend).normalize(); aimBone(up,leg,D,k);
-    D.copy(_LU).multiplyScalar(-1).addScaledVector(_LS,curled ? -0.6 : side ? (style===3?0.24:-0.24) : sg*0.1).addScaledVector(_LN,side || style===2 ? 0 : -bend*0.7).normalize(); aimBone(leg,foot,D,k);
+    D.copy(_LU).multiplyScalar(-1).addScaledVector(_LS,curled ? 1.1 : side ? (style===3?-0.85:0.85) : sg*0.3).addScaledVector(_LN,side ? 0 : bend).normalize(); aimBone(up,leg,D,k);
+    D.copy(_LU).multiplyScalar(-1).addScaledVector(_LS,curled ? -0.7 : side ? (style===3?0.65:-0.65) : -sg*0.18).addScaledVector(_LN,side ? 0 : -bend*0.7).normalize(); aimBone(leg,foot,D,k);
     const toe = sg === 1 ? b.lToe : b.rToe; if (toe) { D.y = 0; D.normalize(); aimBone(foot,toe,D,k); }
   }
   if (!bedPose) rotWorld(b.neck,_LN,(style%2 ? 1 : -1)*0.12*k);
@@ -1141,6 +1155,15 @@ function layPose(c) {
       for(let i=0;i<count;i+=stride){mesh.getVertexPosition(i,_gv);_gv.applyMatrix4(mesh.matrixWorld);lo=Math.min(lo,_gv.y-c.g.position.y);}
     }
     c.layLift = Number.isFinite(lo) ? 0.008-lo : 0; c.layCacheKey = cacheKey;
+    if (bedPose) {   /* 整个人摆到床的正中间，不斜着、不伸出床外 */
+      c.rig.position.x = 0; c.rig.position.z = 0; c.g.updateMatrixWorld(true);
+      const bx = new THREE.Box3(), vv = new V3();
+      for (const mesh of c.meshes) if (mesh.isSkinnedMesh) { const n = mesh.geometry.attributes.position.count; for (let i = 0; i < n; i += 4) { mesh.getVertexPosition(i, vv); bx.expandByPoint(vv.applyMatrix4(mesh.matrixWorld)); } }
+      const mid = bx.getCenter(vv), bz = BED.z.reduce((a, z) => Math.abs(z - mid.z) < Math.abs(a - mid.z) ? z : a, BED.z[0]);
+      const tgt = new V3(BED.x - 0.05 + mid.x - mid.x, 0, bz), wd = new V3(BED.x - 0.05 - mid.x, 0, bz - mid.z);
+      const p0 = c.rig.parent.worldToLocal(c.rig.getWorldPosition(new V3())), p1 = c.rig.parent.worldToLocal(c.rig.getWorldPosition(new V3()).add(wd));
+      c.rig.position.x += p1.x - p0.x; c.rig.position.z += p1.z - p0.z; c.bedShift = [c.rig.position.x, c.rig.position.z];
+    }
   }
   c.inner.position.y = 0; c.rig.position.y = c.PIV + (c.layLift || 0) - c.g.position.y + (Number.isFinite(c.laySurface) ? c.laySurface : c.state === 'bed' ? (c.land?.y || 0.6) : c.state === 'rest' && c.flyTo ? c.flyTo.y - 0.05 : 0); c.g.updateMatrixWorld(true);
   if (c.groundSlide && c.wallPoseKey !== cacheKey) {
@@ -1175,18 +1198,34 @@ function sitFeet(c) {
     const m = c.meshes[0], idx = c.tpl.footIdx, lo = [9, 9], fp = [c.b.lFoot.getWorldPosition(new V3()), c.b.rFoot.getWorldPosition(new V3())];
     for (let i = 0; i < idx.length; i++) { m.getVertexPosition(idx[i], _gv); _gv.applyMatrix4(m.matrixWorld); const k = _gv.distanceToSquared(fp[0]) < _gv.distanceToSquared(fp[1]) ? 0 : 1; if (_gv.y < lo[k]) lo[k] = _gv.y; }
     // 脚踝目标：水平位置不变，竖直落到鞋底贴地（试过「膝盖正下方」会把腿撑成八字，不用）
-    c.sitT = fp.map((p, k) => lo[k] > 0.012 && lo[k] < 0.5 ? p.clone().setY(p.y - (lo[k] - 0.004)) : null);
+    c.sitT = fp.map((p, k) => {
+      if (!(lo[k] > 0.006 && lo[k] < 1.0)) return null;
+      const hip = wpos(k ? c.b.rUp : c.b.lUp), knee = wpos(k ? c.b.rLeg : c.b.lLeg);
+      const reach = hip.distanceTo(knee) + knee.distanceTo(p), t = p.clone().setY(p.y - (lo[k] - 0.004));
+      // Bring ankles under knees rather than requesting an unreachable forward/down target.
+      const dy = hip.y - t.y, maxXZ = Math.sqrt(Math.max(0, reach * reach * .96 - dy * dy));
+      const dx = t.x - hip.x, dz = t.z - hip.z, xz = Math.hypot(dx, dz);
+      if (xz > maxXZ) { t.x = hip.x + dx * maxXZ / xz; t.z = hip.z + dz * maxXZ / xz; }
+      return t;
+    });
     c.sitDrop = lo.map(v => +v.toFixed(3));
   }
+  // Re-measure the skinned soles after IK, not the ankle joints: shoe rotation changes sole clearance.
+  for (let pass = 0; pass < 4; pass++) {
   _SF.set(Math.sin(c.face), 0.35, Math.cos(c.face));
   for (const [u, l, f, t] of [[c.b.lUp, c.b.lLeg, c.b.lFoot, c.sitT[0]], [c.b.rUp, c.b.rLeg, c.b.rFoot, c.sitT[1]]]) {
     if (!t) continue;
     f.getWorldQuaternion(_SQ); ikArm(u, l, f, t, _SF, 1); l.updateMatrixWorld(true); f.parent.getWorldQuaternion(_SQ2); f.quaternion.copy(_SQ2.invert().multiply(_SQ));
   }
+  c.g.updateMatrixWorld(true);
+  const soles=[Infinity,Infinity], feet=[wpos(c.b.lFoot),wpos(c.b.rFoot)], m=c.meshes[0];
+  for(const i of c.tpl.footIdx){m.getVertexPosition(i,_gv);_gv.applyMatrix4(m.matrixWorld);const k=_gv.distanceToSquared(feet[0])<_gv.distanceToSquared(feet[1])?0:1;soles[k]=Math.min(soles[k],_gv.y);}
+  for(let k=0;k<2;k++)if(c.sitT[k]&&Number.isFinite(soles[k])){const t=c.sitT[k];t.y+=0.004-soles[k];const h=wpos(k?c.b.rUp:c.b.lUp),n=wpos(k?c.b.rLeg:c.b.lLeg),r=h.distanceTo(n)+n.distanceTo(feet[k]),dy=h.y-t.y,max=Math.sqrt(Math.max(0,r*r*.98-dy*dy)),dx=t.x-h.x,dz=t.z-h.z,len=Math.hypot(dx,dz);if(len>max){t.x=h.x+dx*max/len;t.z=h.z+dz*max/len;}}
+  }
 }
 function sitPose(c, seatY) {                                          // 坐姿用动捕里坐着的那几帧；把胯摆到椅面高度
   c.pose = 'sit'; c.g.position.y = 0; animate(c, 0, true); c.g.updateMatrixWorld(true);
-  c.g.position.y = seatY + 0.09 - wpos(c.b.hips).y; c.static = true; c.sitFeet = true; c.acts.sit.timeScale = 0; sitters.push(c);   // v6.2：坐姿定在这一帧，但呼吸 / 转头照常
+  c.g.position.y = seatY + 0.08 - wpos(c.b.hips).y; c.static = true; c.sitFeet = true; c.acts.sit.timeScale = 0; sitters.push(c);   // v6.2：坐姿定在这一帧，但呼吸 / 转头照常
 }
 
 /* ============ 粒子（软边精灵）/ 飘字 / 震屏 ============ */
@@ -2131,6 +2170,8 @@ function buildCast() {
   grandpa.face = -Math.PI / 2; grandpa.g.position.set(BED.x + 0.1, 0.62, BED.z[2]); grandpa.laySurface = 0.62; grandpa.layStyle = 0; grandpa.bedRest = true; layDown(grandpa); animate(grandpa, 0, true);
   // A fall clip's root is not its lying silhouette centre: place this stationary patient on the mattress.
   { const box = new THREE.Box3(), v = new V3(); grandpa.g.updateMatrixWorld(true); for (const m of grandpa.meshes) if (m.isSkinnedMesh) for (let i=0;i<m.geometry.attributes.position.count;i++) { m.getVertexPosition(i,v); box.expandByPoint(v.applyMatrix4(m.matrixWorld)); } const mid=box.getCenter(v); grandpa.g.position.x += BED.x-mid.x; grandpa.g.position.z += BED.z[2]-mid.z; grandpa.g.updateMatrixWorld(true); }
+  // Skinned rest-pose bounds do not contain the mattress pose; cullChars handles actor visibility.
+  grandpa.g.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
   grandpa.static = true; grandpa.lying = true; grandpa.pitchK = 1.08;
 
   senior = makeChar('senior', { name: '师姐', height: 1.65 });
