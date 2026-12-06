@@ -8,6 +8,7 @@ import { L, getLang, setLang } from './i18n.js?v=700';                          
 /* ============ 基础 ============ */
 const $ = id => document.getElementById(id);
 const app = $('app'), ui = $('ui'), hintEl = $('hint'), bigEl = $('big');
+import { track } from './track.js?v=1';
 const V3 = THREE.Vector3, Q4 = THREE.Quaternion;
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -1288,7 +1289,7 @@ function showHint(d) { hintT = d; hintEl.classList.toggle('on', d > 0 && !!hintO
 let hintSuffix = '', missionKey = '';
 function renderHint() { hintEl.innerHTML = hintObj ? iconize(L(hintObj) + (hintSuffix ? L(hintSuffix) : '')) : ''; }
 function setHint(t) { if (hintObj === t) return; hintObj = t; hintSuffix = ''; renderHint(); stuckT = 0; showHint(t ? 5 : 0); }
-function setMission(t) { missionKey = t; missionEl.textContent = L(t); missionT = 3.6; missionEl.classList.add('on'); }
+function setMission(t) { track('mission/' + t); missionKey = t; missionEl.textContent = L(t); missionT = 3.6; missionEl.classList.add('on'); }
 langHooks.push(() => { renderHint(); if (missionKey) missionEl.textContent = L(missionKey); });
 const progress = () => { stuckT = 0; };
 function uiTick(rdt) {
@@ -2895,7 +2896,7 @@ async function ending() {
   camera.fov = 58; camera.updateProjectionMatrix();
   cutPhase = 'panel'; $('cutL1').textContent = L('今天，真清静。'); $('cutL2').textContent = L('—— 下班！'); cutPanel.classList.add('on'); sfx.stamp();
   await rwait(2.6);
-  cutPhase = 'end'; frozen = true; ui.style.display = 'none'; $('end').classList.add('on');
+  track('ending'); cutPhase = 'end'; frozen = true; ui.style.display = 'none'; $('end').classList.add('on');
 }
 const CUT_SPOT = [-6.0, 1.2];
 const CAMS = { freeze: [[0.2, 1.2, 0.66], [0, 1.47, 0]], kick: [[0.5, 2.4, -2.4], [0, 1.0, 0.3]], boom: [[0.8, 2.5, -3.6], [0, 1.1, 0.6]] };
@@ -2905,7 +2906,7 @@ const intro = $('intro');
 intro.addEventListener('pointerdown', e => {
   e.preventDefault(); if (started) return;
   initAudio(); sfx.ding(); setTimeout(() => sfx.ding(), 700);
-  started = true; intro.classList.add('off'); appEl.classList.add('play');                // v6.3：进入游戏后操作按钮才淡入
+  track('start'); track('lang/' + getLang()); started = true; intro.classList.add('off'); appEl.classList.add('play');                // v6.3：进入游戏后操作按钮才淡入
 });
 $('again').addEventListener('pointerdown', () => location.reload());
 window.addEventListener('error', e => { const el = $('loadT'); if (el && $('load').style.display !== 'none') el.textContent = L('出错了：') + (e.message || e); });
