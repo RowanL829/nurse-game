@@ -8,7 +8,7 @@ import { L, getLang, setLang } from './i18n.js?v=700';                          
 /* ============ 基础 ============ */
 const $ = id => document.getElementById(id);
 const app = $('app'), ui = $('ui'), hintEl = $('hint'), bigEl = $('big');
-import { track } from './track.js?v=1';
+import { track } from './track.js?v=2';
 const V3 = THREE.Vector3, Q4 = THREE.Quaternion;
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));

@@ -1,5 +1,5 @@
 // 统计埋点（GoatCounter：免费、不放 cookie、国内也能访问）。GC_CODE 为空时什么都不做。
-export const GC_CODE = '';
+export const GC_CODE = 'rowanl829';
 const T0 = Date.now(); let sent = new Set(), endSent = false;
 function hit(path, title) {
   if (!GC_CODE) return;
