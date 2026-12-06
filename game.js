@@ -1116,11 +1116,17 @@ function layPose(c) {
   wpos(b.neck, _LU).sub(wpos(b.hips, _LA)); _LU.y = 0; _LU.normalize();
   _LS.set(_LU.z, 0, -_LU.x); _LN.set(0,1,0);
   const D = new V3(), curled = style === 4, side = style === 1 || style === 3 || curled;
+  if (bedPose) {   /* 放平以后重新算身体方向（之前算的是站着时的，水平分量几乎为 0，手臂方向会乱） */
+    c.g.updateMatrixWorld(true);
+    wpos(b.neck, _LU).sub(wpos(b.hips, _LA)); _LU.y = 0; _LU.normalize(); _LS.set(_LU.z, 0, -_LU.x); _LN.set(0, 1, 0);
+    /* 左右：让 _LS 指向左手那侧 */
+    const lx = wpos(b.lArm, new V3()).sub(wpos(b.rArm, new V3())); if (lx.dot(_LS) < 0) _LS.multiplyScalar(-1);
+  }
   if (bedPose) {   /* 仰面平躺：手臂顺着身体放在两侧，腿伸直、微微分开，贴床面 */
     const v = (c.bedVar ??= chars.indexOf(c) % 3);
     for (const [sg,arm,fore,hand] of [[1,b.lArm,b.lFore,b.lHand],[-1,b.rArm,b.rFore,b.rHand]]) {
       const onBelly = v === 2 && sg === 1;
-      D.copy(_LU).multiplyScalar(-1).addScaledVector(_LS, sg*(v === 1 ? 0.16 : 0.1)).addScaledVector(_LN, -0.12).normalize(); aimBone(arm,fore,D,k);
+      D.copy(_LU).multiplyScalar(-1).addScaledVector(_LS, sg*(v === 1 ? 0.22 : 0.16)).addScaledVector(_LN, 0.02).normalize(); aimBone(arm,fore,D,k);
       if (onBelly) D.copy(_LS).multiplyScalar(-sg*0.9).addScaledVector(_LU, 0.15).addScaledVector(_LN, 0.25).normalize();
       else D.copy(_LU).multiplyScalar(-1).addScaledVector(_LS, sg*0.12).addScaledVector(_LN, -0.04).normalize();
       aimBone(fore,hand,D,k);
