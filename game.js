@@ -2332,8 +2332,10 @@ function updateCamera(rdt) {
     cine.t -= rdt;
     _n.subVectors(cine.pos, cine.look); const len = _n.length(); _n.divideScalar(len);
     ray.set(cine.look, _n); ray.far = len + 0.3; const hit = ray.intersectObjects(camBlock, false);
-    const L = hit.length ? Math.max(0.5, hit[0].distance - 0.3) : len;
-    camera.position.copy(cine.look).addScaledVector(_n, L); camera.position.x += sx; camera.position.y += sy;
+    const eyeCut = cutPhase === 'eyes';
+    if (eyeCut && P.eyeTrack) { P.b.head.updateMatrixWorld(true); cine.look.copy(P.eyeTrack.off).applyMatrix4(P.b.head.matrixWorld); cine.pos.copy(P.eyeTrack.cam).applyMatrix4(P.b.head.matrixWorld); camera.position.copy(cine.pos); camera.lookAt(cine.look); return; }   /* v7.0.8：眼神特写不抖、不被射线推远，镜头钉死在眼睛上 */
+    const L = !eyeCut && hit.length ? Math.max(0.5, hit[0].distance - 0.3) : len;
+    camera.position.copy(cine.look).addScaledVector(_n, L); if (!eyeCut) { camera.position.x += sx; camera.position.y += sy; }
     camera.lookAt(cine.look); return;
   }
   const full = 3.25 - zoom * 1.0;
@@ -2852,7 +2854,8 @@ async function ending() {
     const toL = w => { const dx = w.x - cutC.x, dz = w.z - cutC.z; return [dx * Math.cos(cutF) - dz * Math.sin(cutF), w.y, dx * Math.sin(cutF) + dz * Math.cos(cutF)]; };
     const L0 = toL(eyeW), C0 = toL(eyeW.clone().addScaledVector(fw, 0.5).add(new V3(0, -0.1, 0))), C1 = toL(eyeW.clone().addScaledVector(fw, 0.26).add(new V3(0, -0.055, 0)));   /* 镜头略低于眼睛往上看，她低着头也正好瞪着镜头；推到只剩眼睛一条 */
     camera.fov = 22; camera.updateProjectionMatrix();
-    camShot(C0, L0); camShot(C1, L0, 0.42); P.eyeShot = { eye: eyeW.toArray(), fw: fw.toArray() };
+    shake = 0; camShot(C1, L0); cutShot = null;
+    P.b.head.updateMatrixWorld(true); P.eyeTrack = { off: P.b.head.worldToLocal(eyeW.clone()), cam: P.b.head.worldToLocal(eyeW.clone().addScaledVector(fw, 0.32).add(new V3(0, -0.05, 0))) };   /* 每帧跟着头骨走：呼吸、晃动都不会跑焦 */   /* 直接切到特写，不再推镜（推镜过程中一直对不上焦） */ P.eyeShot = { eye: eyeW.toArray(), fw: fw.toArray() };
   }
   cutEl.classList.add('eyes', 'lines'); speedLines(0.65);
   cutFlash.classList.remove('on'); void cutFlash.offsetWidth; cutFlash.classList.add('on');
@@ -2860,7 +2863,7 @@ async function ending() {
   cutEl.classList.remove('eyes', 'lines');
   for (const c of crowd) c.g.visible = true;
   // ④ 大回旋踢：转身一圈，伸直的腿沿半圆依次扫中每个人
-  cutPhase = 'kick'; appEl.classList.remove('mono'); cutEl.classList.remove('lines'); slowT = 0; hitstop = 0; P.sayT = 0; kickLog.length = 0;
+  cutPhase = 'kick'; P.eyeTrack = null; appEl.classList.remove('mono'); cutEl.classList.remove('lines'); slowT = 0; hitstop = 0; P.sayT = 0; kickLog.length = 0;
   camShot(CAMS.kick[0], CAMS.kick[1]);
   for (const c of crowd) if (!c.arrived) { const a = cutF + c.arc; c.g.position.set(cutC.x + Math.sin(a) * c.stop, 0, cutC.z + Math.cos(a) * c.stop); c.face = a + Math.PI; c.arrived = true; }   // 保险：谁还没到位就直接摆到位（借这个硬切镜头）
   playOne(P, 'kickR', { ts: 1e-9, fadeIn: 0.06, fadeOut: 0.25 }); P.fightT = 6; sfx.bigswing(); voice(P, 'hah');
