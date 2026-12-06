@@ -64,7 +64,7 @@ const langHooks = [];
 function applyLang() {
   for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = L(el.dataset.i18n);
   for (const b of document.querySelectorAll('#lang b')) b.classList.toggle('on', b.dataset.l === getLang());
-  document.title = getLang() === 'en' ? 'Gentle Nurse · Hospital v7.0' : '温柔小护士 · 医院版 v7.0';
+  document.title = getLang() === 'en' ? 'Gentle Nurse' : '温柔护士';
   for (const f of langHooks) f();
 }
 setLang(getLang()); applyLang();
@@ -356,7 +356,7 @@ function plane(tex, w, h, x, y, z, ry, lit = false) {
 }
 
 // v3 标识图集（signs.jpg，2×3）：按格子裁 UV；坐标是 1200×800 下量的像素
-const SIGN_TEX = loadTex('signs.jpg', true, 'gen'), BOARD_TEX = loadTex('board.jpg', true, 'gen');
+const SIGN_TEX = loadTex('signs.jpg', true, 'gen'), BOARD_TEX = loadTex('board_cartoon.png', true, 'gen');
 SIGN_TEX.anisotropy = BOARD_TEX.anisotropy = 8;
 const SIGN_CELL = { nosmoke: [18, 78, 590, 298], station: [610, 78, 1183, 298], ward: [14, 335, 590, 532], exit: [610, 333, 1185, 533], treat: [14, 572, 590, 748], doctor: [610, 572, 1183, 748] };
 const SIGN_MAT = [new THREE.MeshBasicMaterial({ map: SIGN_TEX, toneMapped: false, color: 0xd6d6d6 }), new THREE.MeshBasicMaterial({ map: SIGN_TEX, toneMapped: false })];
@@ -376,14 +376,9 @@ function englishSigns() {
     }
   });
 }
-function englishBoard() {
-  return canvasTex(1200,800,(x)=>{
-    x.fillStyle='#e5eeed';x.fillRect(0,0,1200,800);x.strokeStyle='#849a9b';x.lineWidth=18;x.strokeRect(12,12,1176,776);
-    x.fillStyle='#087d80';x.fillRect(30,30,1140,120);x.fillStyle='#fff';x.font='bold 57px Arial';x.textAlign='center';x.fillText('HEALTH EDUCATION',600,109);
-    const cols=[['HAND HYGIENE',['Wash with soap and running water.','Rub all surfaces for 40–60 seconds.','','1  Palms together','2  Backs of hands','3  Between fingers','4  Backs of fingers','5  Thumbs','6  Fingertips','7  Wrists','','Rinse well and dry your hands.']],['PREVENT FALLS',['Wear well-fitting, non-slip shoes.','Keep floors dry and paths clear.','','Use handrails when walking.','Stand up slowly from a bed or chair.','Ask for help if you feel dizzy.','','Use the nurse call button','whenever you need assistance.']],['BLOOD PRESSURE',['Check your blood pressure regularly.','Follow your care team’s advice.','','Choose a balanced, low-salt diet.','Keep a regular sleep schedule.','Take medicines as prescribed.','','Ask your doctor or nurse','if you have any concerns.']]];
-    cols.forEach(([title,lines],i)=>{const left=40+i*375;x.fillStyle='#fff';x.fillRect(left,170,365,585);x.fillStyle='#087d80';x.font='bold 29px Arial';x.textAlign='center';x.fillText(title,left+182,222);x.textAlign='left';x.font='21px Arial';x.fillStyle='#233f46';lines.forEach((t,j)=>x.fillText(t,left+16,278+j*33));});
-  });
-}
+// The education poster is a bilingual scene prop, not translatable UI.
+// Keep the authored copy intact in both languages; never substitute generic advice.
+function englishBoard() { return BOARD_TEX; }
 const boardMats = []; let SIGN_EN = null, BOARD_EN = null;
 function sceneLang() {
   const en = getLang() === 'en';
@@ -436,7 +431,21 @@ function buildWorld() {
     WALL_COL.push(COL[COL.length - 1]);
     for (const s of sides) {
       const o = s * (WT / 2);
-      const strip = (mat, hh, y, dep) => ax === 'x' ? bx(mat, L, hh, dep, mid, y, c + o + s * dep / 2) : bx(mat, dep, hh, L, c + o + s * dep / 2, y, mid);
+      const strip = (mat, hh, y, dep) => {
+        // Decorative strips must stop at every leaf, including closed doors
+        // whose collision wall intentionally remains intact.
+        const doors = ax === 'x' && Math.abs(c + 2 + WT / 2) < .01 ? [1.5, 11, 18.5, 23.6] :
+          ax === 'x' && Math.abs(c - 2 - WT / 2) < .01 ? [3.2, 15, 22.5] : [];
+        let spans = [[a, b]];
+        for (const x of doors) spans = spans.flatMap(([lo, hi]) =>
+          hi <= x - .58 || lo >= x + .58 ? [[lo, hi]] :
+          [[lo, Math.min(hi, x - .58)], [Math.max(lo, x + .58), hi]].filter(([l, r]) => r > l));
+        for (const [lo, hi] of spans) {
+          const len = hi - lo, center = (lo + hi) / 2;
+          if (ax === 'x') bx(mat, len, hh, dep, center, y, c + o + s * dep / 2);
+          else bx(mat, dep, hh, len, c + o + s * dep / 2, y, center);
+        }
+      };
       strip(M.rail, 0.24, 0.92, 0.03); strip(M.teal, 0.12, 0.92, 0.045); strip(M.skirt, 0.13, 0.065, 0.02);
       strip(M.dado, 0.67, 0.465, 0.008);                               // v6：扶手带以下刷一层很淡的薄荷绿墙裙
     }
@@ -881,6 +890,8 @@ const subEl = $('sub');
 const PUNCT = /[\s，。！？!?…、～~—「」：:·.,（）()]/;
 function say(c, text, dur = 2.2, tone = 'talk') {
   c.sayT = dur; text = L(text);
+  // Ellipsis-only beats convey silence without exposing an empty speech balloon.
+  if (/^[…\s.·。]+$/.test(text)) { c.sayT = 0; c.typ = null; if (c.tag) c.tag.say.textContent = ''; return; }
   if (!c.tag) return;
   const el = c.tag.say, shout = /[！!]/.test(text);
   el.className = 'say' + (c === P ? ' me' : '') + (shout ? ' shout' : '') + (/^[…\s.·。]+$/.test(text) ? ' dots' : '');      // v6.4：整句都是省略号的对白框把点放大加粗，不会看成一个空框
@@ -1053,11 +1064,11 @@ function aimBone(bone, child, dir, k) {
 const _WR = new V3(), _WU = new V3(0, 1, 0), _WF = new V3(), _WD = new V3();
 function wallImpactPose(c) {
   const b=c.b, right=_WR.set(Math.cos(c.face),0,-Math.sin(c.face)), up=_WU, front=_WF.set(Math.sin(c.face),0,Math.cos(c.face)), d=_WD;     // v7：每帧不再 new 向量
-  c.rig.rotation.set(0,0,(c.wallIndex%2?1:-1)*0.12); c.rig.position.y=c.PIV; c.inner.position.y=0;c.g.updateMatrixWorld(true);
+  c.rig.rotation.set(0,0,(c.wallIndex%2?1:-1)*0.62); c.rig.position.y=c.PIV; c.inner.position.y=0;c.g.updateMatrixWorld(true);
   for(const [sg,a,f,h,u,l,foot] of [[1,b.lArm,b.lFore,b.lHand,b.lUp,b.lLeg,b.lFoot],[-1,b.rArm,b.rFore,b.rHand,b.rUp,b.rLeg,b.rFoot]]) {
-    d.copy(right).multiplyScalar(sg*.86).addScaledVector(up,.48).normalize();aimBone(a,f,d,1);
-    d.copy(right).multiplyScalar(sg*.72).addScaledVector(up,.68).normalize();aimBone(f,h,d,1);
-    d.copy(right).multiplyScalar(sg*.34).addScaledVector(up,-.90).addScaledVector(front,.25).normalize();aimBone(u,l,d,1);
+    d.copy(right).multiplyScalar(sg*(sg===1?.91:.63)).addScaledVector(up,sg===1?-.12:-.48).normalize();aimBone(a,f,d,1);
+    d.copy(right).multiplyScalar(sg*(sg===1?.52:.77)).addScaledVector(up,sg===1?-.52:-.18).normalize();aimBone(f,h,d,1);
+    d.copy(right).multiplyScalar(sg*.78).addScaledVector(up,-.52).addScaledVector(front,.12).normalize();aimBone(u,l,d,1);
     d.copy(up).multiplyScalar(-.85).addScaledVector(front,-.32).addScaledVector(right,sg*.14).normalize();aimBone(l,foot,d,1);
   }
   c.g.updateMatrixWorld(true);
@@ -1185,6 +1196,7 @@ function bamText(x, y, z, big = false, word = 'punch', cls = '') {
   const w = (getLang() === 'en' ? WORDS_EN : WORDS)[word]; d.innerHTML = (big ? BURST : '') + '<span></span>'; d.lastChild.textContent = w ? w[Math.floor(Math.random() * w.length)] : L(word);   // v6.6：拟声字和招式名（破防！完美闪避！）都跟语言
   if (getLang() === 'en') d.classList.add('en');
   d.style.left = clamp(s.x + rand(-30, 30), 70, W - 70) + 'px'; d.style.top = clamp(s.y - rand(24, 60), 60, H - 60) + 'px'; d.style.setProperty('--r', rand(-16, 16).toFixed(0) + 'deg');
+  if (!big && document.querySelector('.tag[style*="flex"]')) d.style.top = (H - 100) + 'px';
   ui.appendChild(d); bamN++; setTimeout(() => { d.remove(); bamN--; }, big ? 760 : 560);
   if (cls !== 'cutk') {                                                                              // v6.6：拟声字不压名牌 / 血条 / 对白框 / 提示：撞上了就往旁边挪
     const bw = d.offsetWidth || 80, bh = d.offsetHeight || 40; let bx = parseFloat(d.style.left), by = parseFloat(d.style.top);
@@ -1990,7 +2002,7 @@ function updateEnemy(e, dt) {
         const k = Math.min(e.t / 0.5, 1); ep.lerpVectors(e.from, e.flyTo, k); ep.y = lerp(0, e.flyTo.y - 0.2, k) + Math.sin(k * Math.PI) * 0.55;
         e.rig.rotation.x = -1.57 * ease(k); e.rig.position.y = lerp(e.PIV, 0.25, k); e.face = lerpAngle(e.face, -Math.PI / 2, k);
         e.yawOff = k < 1 ? Math.PI * 2 * ease(k) : 0;                                   // v5：旋转着飞出去
-        if (k >= 1) { e.state = 'rest'; e.t = 0; e.visible = e.g.visible = true; e.laySurface = e.flyTo.y; e.layStyle = 0; layDown(e); ep.copy(e.flyTo); addShake(0.6); sfx.slam(); sfx.clatter(); voice(e, 'oof', 0.05); bamText(ep.x, 1.2, ep.z, true, 'slam'); dustBurst(ep.x, 0.5, ep.z, 12, 2.5); }
+        if (k >= 1) { e.state = 'rest'; e.t = 0; e.visible = e.g.visible = true; e.flyTo.z += 1.0; e.flyTo.y = 0; e.laySurface = 0; e.layStyle = 4; layDown(e); ep.copy(e.flyTo); addShake(0.6); sfx.slam(); sfx.clatter(); voice(e, 'oof', 0.05); bamText(ep.x, 1.2, ep.z, true, 'slam'); dustBurst(ep.x, 0.5, ep.z, 12, 2.5); }
       } else {
         const sp = e.flyV.length(), hit = moveBody(ep, e.flyV.x * dt, e.flyV.z * dt, 0.32); e.flyD += sp * dt;
         e.flyV.multiplyScalar(Math.exp(-3.2 * dt));
@@ -2212,6 +2224,12 @@ function updateDummy(dt) {
 // 目标指示
 const marker = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.2, 4), new THREE.MeshBasicMaterial({ color: 0xffd23a, toneMapped: false }));
 marker.rotation.x = Math.PI; marker.visible = false; scene.add(marker);
+// v7.0.1: readable floor navigation, independent of overhead dialogue marker.
+const navShape = new THREE.Shape();
+navShape.moveTo(-.18,-.45); navShape.lineTo(.18,-.45); navShape.lineTo(.18,.08); navShape.lineTo(.42,.08); navShape.lineTo(0,.62); navShape.lineTo(-.42,.08); navShape.lineTo(-.18,.08); navShape.closePath();
+const floorNav = new THREE.Mesh(new THREE.ShapeGeometry(navShape),new THREE.MeshBasicMaterial({color:0xffd52b,side:THREE.DoubleSide,depthWrite:false,depthTest:false,toneMapped:false}));
+floorNav.renderOrder=12; floorNav.rotation.x=-Math.PI/2; scene.add(floorNav);
+
 let markTarget = null, markH = 2.3;
 // v6：自动锁定的敌人脚下一个转动的红圈
 const lockRing = new THREE.Mesh(new THREE.RingGeometry(0.4, 0.5, 40, 1, 0, Math.PI * 1.7), new THREE.MeshBasicMaterial({ color: 0xff5c7c, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false }));
@@ -2515,6 +2533,10 @@ function update(dt) {
   updateCig(dt);
   marker.visible = !!markTarget && started && !chars.some(c => c.g === markTarget && c.tag && c.tag.shown && (c.tag.say.textContent || c.state === 'windup'));   // v6.1：目标头顶有台词气泡时先收起黄箭头，不压字
   { const e = P.lock; lockRing.visible = !!e && started; if (e) { lockRing.position.set(e.g.position.x, 0.03, e.g.position.z); lockRing.rotation.z = time * 2.2; lockRing.scale.setScalar(1 + Math.sin(time * 6) * 0.05); } }
+  floorNav.visible = !!markTarget && started && !cutOn;
+  if (markTarget) { const dx=markTarget.position.x-P.g.position.x,dz=markTarget.position.z-P.g.position.z,dist=Math.hypot(dx,dz)||1;
+    floorNav.position.set(P.g.position.x+dx/dist*Math.min(1.5,dist),.045+Math.sin(time*4)*.012,P.g.position.z+dz/dist*Math.min(1.5,dist));
+    floorNav.rotation.set(-Math.PI/2,0,Math.atan2(dx,-dz)); }
   if (markTarget) { marker.position.set(markTarget.position.x, markH + Math.sin(time * 4) * 0.06, markTarget.position.z); marker.rotation.y = time * 2.5; }
   pumpWaiters();
 }

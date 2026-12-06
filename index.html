@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="icon" href="data:,">
-<title>温柔小护士 · 医院版 v7.0</title>
+<title>温柔护士</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 html,body{margin:0;height:100%;overflow:hidden;background:#000;position:fixed;inset:0;touch-action:none;
@@ -316,7 +316,9 @@ html[lang=en] .tag .say{white-space:normal;width:max-content;max-width:240px;let
 html[lang=en] .tag .say.dots{letter-spacing:3px}
 .bam.en span{font-family:"Arial Black","Helvetica Neue",sans-serif;letter-spacing:0}
 #cutWord.en{font-family:"Arial Black","Helvetica Neue",sans-serif;font-size:92px;letter-spacing:0}
-html[lang=en] #big{letter-spacing:1px;font-size:50px}
+html[lang=en] #big{letter-spacing:1px;font-size:clamp(20px,3.4vw,32px)}
+#big{top:52%;max-width:90vw}
+@keyframes bigpop{0%{opacity:0;transform:translate(-50%,-50%) scale(1.08)}12%{opacity:1;transform:translate(-50%,-50%) scale(1)}75%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) scale(1.04)}}
 html[lang=en] #cutPanel p{letter-spacing:2px;font-size:54px}
 </style>
 </head>
@@ -350,6 +352,6 @@ html[lang=en] #cutPanel p{letter-spacing:2px;font-size:54px}
   <div id="intro"><p data-i18n="白班第 10 个小时。">白班第 10 个小时。</p><p data-i18n="护士站的呼叫铃又响了。">护士站的呼叫铃又响了。</p><small data-i18n="—— 点一下屏幕开始 ——">—— 点一下屏幕开始 ——</small></div>
   <div id="load"><div id="loadT">… 0%</div><div class="bar"><i id="loadB"></i></div></div>
 </div>
-<script type="module" src="./game.js?v=700"></script>
+<script type="module" src="./game.js?v=701"></script>
 </body>
 </html>
